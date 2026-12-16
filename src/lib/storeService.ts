@@ -1,0 +1,787 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  increment,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { auth, db, handleFirestoreError, OperationType, storage } from './firebase';
+import { DEFAULT_STORE_SETTINGS, SAMPLE_SEED_CATEGORIES, SAMPLE_SEED_PRODUCTS } from './storeDefaults';
+import type {
+  AdminAuditLog,
+  AdminUser,
+  CartItem,
+  Category,
+  ContactMessage,
+  CustomerDetails,
+  Order,
+  OrderItemSnapshot,
+  OrderStatus,
+  PaymentMethod,
+  PaymentStatus,
+  Product,
+  SavedAddress,
+  StoreSettings,
+  UserProfile,
+} from '../types/store';
+
+export async function getAuthHeader(): Promise<Record<string, string>> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) return {};
+  const token = await currentUser.getIdToken();
+  return { Authorization: `Bearer ${token}` };
+}
+
+// Compress and resize image before Firebase Storage upload for performance
+export async function compressImageFile(file: File, maxDimension = 1400, quality = 0.84): Promise<Blob> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Only image files are permitted.');
+  }
+  if (file.size > 12 * 1024 * 1024) {
+    throw new Error('Source image exceeds 12MB maximum.');
+  }
+
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      let { width, height } = img;
+      if (width > maxDimension || height > maxDimension) {
+        if (width >= height) {
+          height = Math.round((height * maxDimension) / width);
+          width = maxDimension;
+        } else {
+          width = Math.round((width * maxDimension) / height);
+          height = maxDimension;
+        }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        reject(new Error('Image compression context unavailable.'));
+        return;
+      }
+      ctx.drawImage(img, 0, 0, width, height);
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) {
+            reject(new Error('Image compression failed.'));
+            return;
+          }
+          resolve(blob);
+        },
+        'image/webp',
+        quality,
+      );
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Unable to decode image file.'));
+    };
+    img.src = objectUrl;
+  });
+}
+
+export async function uploadStoreImage(
+  folder: 'products' | 'categories' | 'store',
+  entityId: string,
+  file: File,
+): Promise<string> {
+  const compressed = await compressImageFile(file);
+  if (compressed.size > 5 * 1024 * 1024) {
+    throw new Error('Compressed image exceeds 5MB upload limit.');
+  }
+  const safeBase = file.name
+    .replace(/\.[^/.]+$/, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .slice(0, 60);
+  const fileName = `${safeBase || 'asset'}-${Date.now()}.webp`;
+  const storagePath = folder === 'store' ? `store/${fileName}` : `${folder}/${entityId}/${fileName}`;
+  const storageRef = ref(storage, storagePath);
+  await uploadBytes(storageRef, compressed, { contentType: 'image/webp' });
+  return getDownloadURL(storageRef);
+}
+
+// =========================================================================
+// Public Storefront Reads
+// =========================================================================
+
+export async function fetchStoreSettings(): Promise<StoreSettings> {
+  const path = 'storeSettings/main';
+  try {
+    const snap = await getDoc(doc(db, 'storeSettings', 'main'));
+    if (!snap.exists()) {
+      return DEFAULT_STORE_SETTINGS;
+    }
+    const data = snap.data() as Partial<StoreSettings>;
+    return {
+      ...DEFAULT_STORE_SETTINGS,
+      ...data,
+      shippingSettings: {
+        ...DEFAULT_STORE_SETTINGS.shippingSettings,
+        ...(data.shippingSettings || {}),
+      },
+      homepageSettings: {
+        ...DEFAULT_STORE_SETTINGS.homepageSettings,
+        ...(data.homepageSettings || {}),
+      },
+      policies: {
+        ...DEFAULT_STORE_SETTINGS.policies,
+        ...(data.policies || {}),
+      },
+      socialLinks: {
+        ...DEFAULT_STORE_SETTINGS.socialLinks,
+        ...(data.socialLinks || {}),
+      },
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function fetchActiveCategories(): Promise<Category[]> {
+  const path = 'categories';
+  try {
+    const q = query(collection(db, path), where('isActive', '==', true), limit(50));
+    const snap = await getDocs(q);
+    const items = snap.docs.map((d) => d.data() as Category);
+    return items.sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchActiveProducts(maxItems = 60): Promise<Product[]> {
+  const path = 'products';
+  try {
+    const q = query(collection(db, path), where('isActive', '==', true), limit(maxItems));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as Product);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchProductById(productId: string): Promise<Product | null> {
+  const path = `products/${productId}`;
+  try {
+    const snap = await getDoc(doc(db, 'products', productId));
+    return snap.exists() ? (snap.data() as Product) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+// =========================================================================
+// Customer Profile, Cart, Addresses, Orders
+// =========================================================================
+
+export async function upsertUserProfile(profile: Omit<UserProfile, 'createdAt' | 'updatedAt'>, isNew: boolean) {
+  const path = `users/${profile.uid}`;
+  try {
+    const refDoc = doc(db, 'users', profile.uid);
+    let shouldCreate = isNew;
+    if (isNew) {
+      const existingSnap = await getDoc(refDoc);
+      if (existingSnap.exists()) {
+        shouldCreate = false;
+      }
+    }
+
+    if (shouldCreate) {
+      await setDoc(refDoc, {
+        uid: profile.uid,
+        fullName: (profile.fullName || 'Customer').trim().slice(0, 120),
+        email: (profile.email || '').trim().toLowerCase().slice(0, 200),
+        phone: (profile.phone || '').trim().slice(0, 24),
+        emailVerified: Boolean(profile.emailVerified),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(refDoc, {
+        fullName: (profile.fullName || 'Customer').trim().slice(0, 120),
+        ...(profile.phone !== undefined ? { phone: profile.phone.trim().slice(0, 24) } : {}),
+        ...(profile.emailVerified !== undefined ? { emailVerified: Boolean(profile.emailVerified) } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function requestAccountDeletion(uid: string) {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      deleteRequested: true,
+      deleteRequestedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function fetchCustomerAddresses(uid: string): Promise<SavedAddress[]> {
+  const path = 'addresses';
+  try {
+    const q = query(collection(db, path), where('userId', '==', uid), limit(25));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as SavedAddress);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveCustomerAddress(
+  uid: string,
+  details: CustomerDetails & { label?: string; isDefault?: boolean },
+  existingId?: string,
+): Promise<string> {
+  const addressId = existingId || `addr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const path = `addresses/${addressId}`;
+  try {
+    const payload = {
+      addressId,
+      userId: uid,
+      label: details.label || 'Home',
+      fullName: details.fullName,
+      email: details.email,
+      phone: details.phone,
+      addressLine1: details.addressLine1,
+      apartment: details.apartment || '',
+      area: details.area,
+      city: details.city,
+      state: details.state,
+      pinCode: details.pinCode,
+      instructions: details.instructions || '',
+      isDefault: Boolean(details.isDefault),
+    };
+    if (existingId) {
+      await updateDoc(doc(db, 'addresses', addressId), {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'addresses', addressId), {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return addressId;
+  } catch (error) {
+    handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function deleteCustomerAddress(addressId: string) {
+  const path = `addresses/${addressId}`;
+  try {
+    await deleteDoc(doc(db, 'addresses', addressId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchUserCart(uid: string): Promise<CartItem[]> {
+  const path = `carts/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'carts', uid));
+    if (!snap.exists()) return [];
+    const data = snap.data() as { items?: CartItem[] };
+    return Array.isArray(data.items) ? data.items : [];
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function syncUserCart(uid: string, items: CartItem[]) {
+  const path = `carts/${uid}`;
+  try {
+    await setDoc(doc(db, 'carts', uid), {
+      uid,
+      items: items.slice(0, 50),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchCustomerOrders(uid: string): Promise<Order[]> {
+  const path = 'orders';
+  try {
+    const q = query(collection(db, path), where('userId', '==', uid), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as Order)
+      .sort((a, b) => getMillis(b.createdAt) - getMillis(a.createdAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchOrderById(orderId: string): Promise<Order | null> {
+  const path = `orders/${orderId}`;
+  try {
+    const snap = await getDoc(doc(db, 'orders', orderId));
+    return snap.exists() ? (snap.data() as Order) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function requestOrderCancellation(orderId: string, reason: string) {
+  const path = `orders/${orderId}`;
+  try {
+    await updateDoc(doc(db, 'orders', orderId), {
+      cancellationRequested: true,
+      cancellationReason: reason.slice(0, 500),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// Atomic batch creation of Order + Product Stock Decrement + Cart Clear
+export async function placeVerifiedOrderInFirestore(params: {
+  orderId: string;
+  userId: string;
+  customerDetails: CustomerDetails;
+  itemsSnapshot: OrderItemSnapshot[];
+  subtotal: number;
+  shipping: number;
+  tax: number;
+  total: number;
+  paymentMethod: PaymentMethod;
+  paymentStatus: Extract<PaymentStatus, 'cod_pending' | 'pending_verification'>;
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
+  serverVerificationToken?: string;
+  estimatedDelivery?: string;
+}) {
+  const batch = writeBatch(db);
+  const orderRef = doc(db, 'orders', params.orderId);
+
+  const cleanCustomer: CustomerDetails = {
+    fullName: params.customerDetails.fullName,
+    email: params.customerDetails.email,
+    phone: params.customerDetails.phone,
+    addressLine1: params.customerDetails.addressLine1,
+    area: params.customerDetails.area,
+    city: params.customerDetails.city,
+    state: params.customerDetails.state,
+    pinCode: params.customerDetails.pinCode,
+    ...(params.customerDetails.apartment ? { apartment: params.customerDetails.apartment } : {}),
+    ...(params.customerDetails.instructions ? { instructions: params.customerDetails.instructions } : {}),
+  };
+
+  const orderDoc = {
+    orderId: params.orderId,
+    userId: params.userId,
+    customerDetails: cleanCustomer,
+    itemsSnapshot: params.itemsSnapshot,
+    subtotal: params.subtotal,
+    shipping: params.shipping,
+    tax: params.tax,
+    total: params.total,
+    paymentMethod: params.paymentMethod,
+    paymentStatus: params.paymentStatus,
+    orderStatus: 'Order Placed' as OrderStatus,
+    ...(params.razorpayOrderId ? { razorpayOrderId: params.razorpayOrderId } : {}),
+    ...(params.razorpayPaymentId ? { razorpayPaymentId: params.razorpayPaymentId } : {}),
+    ...(params.serverVerificationToken ? { serverVerificationToken: params.serverVerificationToken } : {}),
+    ...(params.estimatedDelivery ? { estimatedDelivery: params.estimatedDelivery } : {}),
+    statusHistory: [
+      {
+        status: 'Order Placed' as OrderStatus,
+        note:
+          params.paymentMethod === 'cod'
+            ? 'Order submitted with Cash on Delivery'
+            : 'Order submitted with verified Razorpay payment reference',
+        updatedBy: params.userId,
+        timestamp: new Date().toISOString(),
+      },
+    ],
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  batch.set(orderRef, orderDoc);
+
+  // Atomically decrement stock and record salesCount tied to lastOrderId via getAfter() rule
+  for (const item of params.itemsSnapshot) {
+    const productRef = doc(db, 'products', item.productId);
+    const productSnap = await getDoc(productRef);
+    if (!productSnap.exists()) {
+      throw new Error(`Product ${item.name} is no longer available.`);
+    }
+    const productData = productSnap.data() as Product;
+    const newStock = productData.stock - item.quantity;
+    if (newStock < 0) {
+      throw new Error(`Insufficient stock for ${item.name}. Available: ${productData.stock}.`);
+    }
+    batch.update(productRef, {
+      stock: newStock,
+      salesCount: increment(item.quantity),
+      lastOrderId: params.orderId,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  // Clear user cart inside same atomic batch
+  batch.set(doc(db, 'carts', params.userId), {
+    uid: params.userId,
+    items: [],
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `orders/${params.orderId}`);
+  }
+}
+
+// =========================================================================
+// Newsletter & Contact Forms
+// =========================================================================
+
+export async function subscribeNewsletter(email: string): Promise<void> {
+  const subscriberId = `sub_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const path = `newsletterSubscribers/${subscriberId}`;
+  try {
+    await setDoc(doc(db, 'newsletterSubscribers', subscriberId), {
+      subscriberId,
+      email: email.trim().toLowerCase(),
+      consentAccepted: true,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function submitContactMessage(payload: {
+  name: string;
+  email: string;
+  subject: string;
+  message: string;
+}): Promise<void> {
+  const messageId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const path = `contactMessages/${messageId}`;
+  try {
+    await setDoc(doc(db, 'contactMessages', messageId), {
+      messageId,
+      name: payload.name.trim(),
+      email: payload.email.trim().toLowerCase(),
+      subject: payload.subject.trim(),
+      message: payload.message.trim(),
+      status: 'new',
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+// =========================================================================
+// Admin Operations (Protected by Firestore Rules & Server Verification)
+// =========================================================================
+
+export async function recordAdminAuditLog(action: string, target: string, details?: string) {
+  const user = auth.currentUser;
+  if (!user) return;
+  const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const path = `adminAuditLogs/${logId}`;
+  try {
+    await setDoc(doc(db, 'adminAuditLogs', logId), {
+      logId,
+      adminUid: user.uid,
+      adminEmail: user.email || '',
+      action,
+      target,
+      ...(details ? { details: details.slice(0, 1000) } : {}),
+      timestamp: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchAllAdminProducts(): Promise<Product[]> {
+  const path = 'products';
+  try {
+    const q = query(collection(db, path), limit(150));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as Product);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchAllAdminCategories(): Promise<Category[]> {
+  const path = 'categories';
+  try {
+    const q = query(collection(db, path), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as Category)
+      .sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchAllAdminOrders(): Promise<Order[]> {
+  const path = 'orders';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(150));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as Order);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchAllAdminCustomers(): Promise<UserProfile[]> {
+  const path = 'users';
+  try {
+    const q = query(collection(db, path), limit(150));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as UserProfile);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchAdminAuditLogs(): Promise<AdminAuditLog[]> {
+  const path = 'adminAuditLogs';
+  try {
+    const q = query(collection(db, path), orderBy('timestamp', 'desc'), limit(60));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as AdminAuditLog);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchAdminContactMessages(): Promise<ContactMessage[]> {
+  const path = 'contactMessages';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as ContactMessage);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveAdminCategory(
+  category: Omit<Category, 'createdAt' | 'updatedAt'>,
+  isNew: boolean,
+) {
+  const path = `categories/${category.categoryId}`;
+  try {
+    const refDoc = doc(db, 'categories', category.categoryId);
+    if (isNew) {
+      await setDoc(refDoc, {
+        ...category,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(refDoc, {
+        name: category.name,
+        slug: category.slug,
+        description: category.description || '',
+        image: category.image || '',
+        isActive: category.isActive,
+        sortOrder: category.sortOrder ?? 0,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await recordAdminAuditLog(isNew ? 'CREATE_CATEGORY' : 'UPDATE_CATEGORY', category.categoryId, category.name);
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAdminCategory(categoryId: string) {
+  const path = `categories/${categoryId}`;
+  try {
+    await deleteDoc(doc(db, 'categories', categoryId));
+    await recordAdminAuditLog('DELETE_CATEGORY', categoryId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveAdminProduct(
+  product: Omit<Product, 'createdAt' | 'updatedAt'>,
+  isNew: boolean,
+) {
+  const path = `products/${product.productId}`;
+  try {
+    const refDoc = doc(db, 'products', product.productId);
+    if (isNew) {
+      await setDoc(refDoc, {
+        ...product,
+        salesCount: product.salesCount ?? 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(refDoc, {
+        name: product.name,
+        slug: product.slug,
+        description: product.description,
+        price: product.price,
+        ...(product.originalPrice !== undefined ? { originalPrice: product.originalPrice } : {}),
+        categoryId: product.categoryId,
+        categoryName: product.categoryName || '',
+        images: product.images,
+        stock: product.stock,
+        variations: product.variations || [],
+        isActive: product.isActive,
+        isFeatured: product.isFeatured,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await recordAdminAuditLog(isNew ? 'CREATE_PRODUCT' : 'UPDATE_PRODUCT', product.productId, product.name);
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAdminProduct(productId: string) {
+  const path = `products/${productId}`;
+  try {
+    await deleteDoc(doc(db, 'products', productId));
+    await recordAdminAuditLog('DELETE_PRODUCT', productId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function updateAdminOrder(
+  orderId: string,
+  updates: {
+    orderStatus: OrderStatus;
+    paymentStatus: PaymentStatus;
+    estimatedDelivery?: string;
+    internalNotes?: string;
+    statusHistory?: Order['statusHistory'];
+  },
+) {
+  const path = `orders/${orderId}`;
+  try {
+    await updateDoc(doc(db, 'orders', orderId), {
+      orderStatus: updates.orderStatus,
+      paymentStatus: updates.paymentStatus,
+      ...(updates.estimatedDelivery !== undefined ? { estimatedDelivery: updates.estimatedDelivery } : {}),
+      ...(updates.internalNotes !== undefined ? { internalNotes: updates.internalNotes } : {}),
+      ...(updates.statusHistory ? { statusHistory: updates.statusHistory } : {}),
+      updatedAt: serverTimestamp(),
+    });
+    await recordAdminAuditLog('UPDATE_ORDER', orderId, `Status: ${updates.orderStatus}, Payment: ${updates.paymentStatus}`);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function saveAdminStoreSettings(settings: StoreSettings) {
+  const path = 'storeSettings/main';
+  try {
+    await setDoc(doc(db, 'storeSettings', 'main'), {
+      ...settings,
+      updatedAt: serverTimestamp(),
+    });
+    await recordAdminAuditLog('UPDATE_STORE_SETTINGS', 'storeSettings/main');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function claimOwnerAdminDoc(uid: string, email: string, fullName: string): Promise<AdminUser> {
+  const path = `admins/${uid}`;
+  try {
+    const adminDoc = {
+      uid,
+      email,
+      fullName: fullName || 'Store Owner',
+      role: 'owner' as const,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(doc(db, 'admins', uid), adminDoc);
+    await recordAdminAuditLog('OWNER_BOOTSTRAP', uid, email);
+    return adminDoc;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+// Explicit admin-only action to seed initial starter catalog (never auto-runs on mount)
+export async function seedSampleCatalogByAdmin(): Promise<{ categoriesAdded: number; productsAdded: number }> {
+  const batch = writeBatch(db);
+  for (const cat of SAMPLE_SEED_CATEGORIES) {
+    batch.set(doc(db, 'categories', cat.categoryId), {
+      ...cat,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  for (const prod of SAMPLE_SEED_PRODUCTS) {
+    batch.set(doc(db, 'products', prod.productId), {
+      ...prod,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  try {
+    await batch.commit();
+    await recordAdminAuditLog(
+      'SEED_SAMPLE_CATALOG',
+      'catalog',
+      `Seeded ${SAMPLE_SEED_CATEGORIES.length} categories and ${SAMPLE_SEED_PRODUCTS.length} products`,
+    );
+    return {
+      categoriesAdded: SAMPLE_SEED_CATEGORIES.length,
+      productsAdded: SAMPLE_SEED_PRODUCTS.length,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'products');
+  }
+}
+
+export function getMillis(ts: unknown): number {
+  if (!ts) return 0;
+  if (typeof ts === 'number') return ts;
+  if (typeof ts === 'string') return Date.parse(ts) || 0;
+  if (typeof ts === 'object' && ts !== null && 'toMillis' in ts && typeof (ts as { toMillis: () => number }).toMillis === 'function') {
+    return (ts as { toMillis: () => number }).toMillis();
+  }
+  if (typeof ts === 'object' && ts !== null && 'seconds' in ts) {
+    return Number((ts as { seconds: number }).seconds) * 1000;
+  }
+  return 0;
+}

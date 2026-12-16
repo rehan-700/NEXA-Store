@@ -1,0 +1,110 @@
+import { z } from 'zod';
+
+// Constants synchronized verbatim with firebase-blueprint.json
+export const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
+export const SLUG_PATTERN = /^[a-z0-9-]+$/;
+export const PIN_PATTERN = /^[0-9]{4,12}$/;
+
+export const signUpSchema = z
+  .object({
+    fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(120, 'Full name is too long'),
+    email: z.string().trim().email('Enter a valid email address').max(200),
+    password: z
+      .string()
+      .min(8, 'Password must be at least 8 characters')
+      .max(128)
+      .regex(/[A-Z]/, 'Include at least one uppercase letter')
+      .regex(/[0-9]/, 'Include at least one number'),
+    confirmPassword: z.string(),
+    acceptedTerms: z.literal(true, {
+      message: 'You must accept the Terms and Privacy Policy',
+    }),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: 'Passwords do not match',
+    path: ['confirmPassword'],
+  });
+
+export const signInSchema = z.object({
+  email: z.string().trim().email('Enter a valid email address').max(200),
+  password: z.string().min(1, 'Password is required').max(128),
+});
+
+export const customerAddressSchema = z.object({
+  label: z.string().trim().max(40).optional(),
+  fullName: z.string().trim().min(2, 'Recipient name is required').max(120),
+  email: z.string().trim().email('Valid email is required').max(200),
+  phone: z
+    .string()
+    .trim()
+    .min(7, 'Valid phone number is required')
+    .max(20, 'Phone number is too long')
+    .regex(/^[+0-9\s\-()]{7,20}$/, 'Enter a valid phone number'),
+  addressLine1: z.string().trim().min(3, 'Street address is required').max(240),
+  apartment: z.string().trim().max(120).optional(),
+  area: z.string().trim().min(2, 'Area / locality is required').max(120),
+  city: z.string().trim().min(2, 'City is required').max(80),
+  state: z.string().trim().min(2, 'State is required').max(80),
+  pinCode: z.string().trim().regex(PIN_PATTERN, 'Enter a valid 4–12 digit PIN code'),
+  instructions: z.string().trim().max(300).optional(),
+});
+
+export const categorySchema = z.object({
+  name: z.string().trim().min(2, 'Category name must be at least 2 characters').max(80),
+  slug: z.string().trim().min(2).max(100).regex(SLUG_PATTERN, 'Slug may contain only lowercase letters, numbers, and hyphens'),
+  description: z.string().trim().max(500).optional(),
+  image: z.string().trim().max(1000).optional(),
+  isActive: z.boolean(),
+  sortOrder: z.number().min(0).max(10000).optional(),
+});
+
+export const productSchema = z.object({
+  name: z.string().trim().min(2, 'Product name must be at least 2 characters').max(140),
+  slug: z.string().trim().min(2).max(160).regex(SLUG_PATTERN, 'Slug may contain only lowercase letters, numbers, and hyphens'),
+  description: z.string().trim().min(5, 'Description must be at least 5 characters').max(4000),
+  price: z.number().positive('Price must be greater than 0').max(10000000),
+  originalPrice: z.number().min(0).max(10000000).optional(),
+  categoryId: z.string().trim().min(1, 'Category is required').max(128).regex(ID_PATTERN),
+  categoryName: z.string().trim().max(80).optional(),
+  images: z.array(z.string().trim().max(1000)).max(8),
+  stock: z.number().int().min(0, 'Stock cannot be negative').max(1000000),
+  variations: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(64),
+        name: z.string().trim().min(1).max(60),
+        options: z.array(z.string().trim().min(1).max(60)).min(1).max(20),
+      }),
+    )
+    .max(20)
+    .optional(),
+  isActive: z.boolean(),
+  isFeatured: z.boolean(),
+});
+
+export const contactFormSchema = z.object({
+  name: z.string().trim().min(2, 'Name is required').max(120),
+  email: z.string().trim().email('Valid email is required').max(200),
+  subject: z.string().trim().min(2, 'Subject is required').max(160),
+  message: z.string().trim().min(5, 'Message must be at least 5 characters').max(2500),
+});
+
+export const newsletterSchema = z.object({
+  email: z.string().trim().email('Enter a valid email address').max(200),
+  consentAccepted: z.literal(true, {
+    message: 'Please confirm newsletter consent',
+  }),
+});
+
+export const checkoutCalculateSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        productId: z.string().min(1).max(128).regex(ID_PATTERN),
+        quantity: z.number().int().min(1).max(50),
+        selectedVariations: z.record(z.string().max(60), z.string().max(60)).optional(),
+      }),
+    )
+    .min(1)
+    .max(50),
+});

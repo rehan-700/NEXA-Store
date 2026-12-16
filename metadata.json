@@ -1,0 +1,6 @@
+{
+  "name": "NEXA Store",
+  "description": "Minimalist precision commerce storefront for workspace objects, acoustic hardware, and everyday essentials.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
