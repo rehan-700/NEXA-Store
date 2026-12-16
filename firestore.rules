@@ -129,7 +129,7 @@ service cloud.firestore {
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
         && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 100 && data.slug.matches('^[a-z0-9\\-]+$')
         && (!('description' in data) || (data.description is string && data.description.size() <= 500))
-        && (!('image' in data) || (data.image is string && data.image.size() <= 1000))
+        && (!('image' in data) || (data.image is string && data.image.size() <= 250000))
         && data.isActive is bool
         && (!('sortOrder' in data) || data.sortOrder is number)
         && data.createdAt is timestamp
@@ -147,7 +147,7 @@ service cloud.firestore {
         && (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice >= 0 && data.originalPrice <= 10000000))
         && isValidId(data.categoryId)
         && (!('categoryName' in data) || (data.categoryName is string && data.categoryName.size() <= 80))
-        && data.images is list && data.images.size() <= 8 && (data.images.size() == 0 || (data.images[0] is string && data.images[0].size() <= 1000))
+        && data.images is list && data.images.size() <= 8 && (data.images.size() == 0 || (data.images[0] is string && data.images[0].size() <= 250000))
         && data.stock is number && data.stock >= 0 && data.stock <= 1000000
         && (!('variations' in data) || (data.variations is list && data.variations.size() <= 20))
         && data.isActive is bool
@@ -168,7 +168,7 @@ service cloud.firestore {
 
     function isValidOrder(data, orderId) {
       return data.keys().hasAll(['orderId', 'userId', 'customerDetails', 'itemsSnapshot', 'subtotal', 'shipping', 'tax', 'total', 'paymentMethod', 'paymentStatus', 'orderStatus', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['orderId', 'userId', 'customerDetails', 'itemsSnapshot', 'subtotal', 'shipping', 'tax', 'total', 'paymentMethod', 'paymentStatus', 'orderStatus', 'razorpayOrderId', 'razorpayPaymentId', 'serverVerificationToken', 'estimatedDelivery', 'internalNotes', 'cancellationRequested', 'cancellationReason', 'statusHistory', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['orderId', 'userId', 'customerDetails', 'itemsSnapshot', 'subtotal', 'shipping', 'tax', 'total', 'paymentMethod', 'paymentStatus', 'orderStatus', 'paymentMethodLabel', 'paymentReference', 'serverVerificationToken', 'estimatedDelivery', 'internalNotes', 'cancellationRequested', 'cancellationReason', 'statusHistory', 'createdAt', 'updatedAt'])
         && isValidId(data.orderId) && data.orderId == orderId
         && isValidId(data.userId)
         && data.customerDetails is map
@@ -189,11 +189,11 @@ service cloud.firestore {
         && data.shipping is number && data.shipping >= 0
         && data.tax is number && data.tax >= 0
         && data.total is number && data.total > 0
-        && data.paymentMethod in ['cod', 'razorpay']
+        && data.paymentMethod in ['cod', 'upi_qr']
         && data.paymentStatus in ['cod_pending', 'pending_verification', 'paid', 'failed', 'refund_initiated', 'refunded']
         && data.orderStatus in ['Order Placed', 'Confirmed', 'Processing', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled', 'Refund Initiated', 'Refunded']
-        && (!('razorpayOrderId' in data) || (data.razorpayOrderId is string && data.razorpayOrderId.size() <= 128))
-        && (!('razorpayPaymentId' in data) || (data.razorpayPaymentId is string && data.razorpayPaymentId.size() <= 128))
+        && (!('paymentMethodLabel' in data) || (data.paymentMethodLabel is string && data.paymentMethodLabel.size() <= 80))
+        && (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 128))
         && (!('serverVerificationToken' in data) || (data.serverVerificationToken is string && data.serverVerificationToken.size() <= 256))
         && (!('estimatedDelivery' in data) || (data.estimatedDelivery is string && data.estimatedDelivery.size() <= 120))
         && (!('internalNotes' in data) || (data.internalNotes is string && data.internalNotes.size() <= 2000))
@@ -206,11 +206,12 @@ service cloud.firestore {
 
     function isValidStoreSettings(data) {
       return data.keys().hasAll(['storeName', 'shippingSettings', 'homepageSettings', 'policies', 'updatedAt'])
-        && data.keys().hasOnly(['storeName', 'supportEmail', 'supportPhone', 'shippingSettings', 'homepageSettings', 'policies', 'socialLinks', 'updatedAt'])
+        && data.keys().hasOnly(['storeName', 'supportEmail', 'supportPhone', 'shippingSettings', 'onlinePaymentSettings', 'homepageSettings', 'policies', 'socialLinks', 'updatedAt'])
         && data.storeName is string && data.storeName.size() >= 2 && data.storeName.size() <= 80
         && (!('supportEmail' in data) || (data.supportEmail is string && data.supportEmail.size() <= 200))
         && (!('supportPhone' in data) || (data.supportPhone is string && data.supportPhone.size() <= 30))
         && data.shippingSettings is map
+        && (!('onlinePaymentSettings' in data) || data.onlinePaymentSettings is map)
         && data.homepageSettings is map
         && data.policies is map
         && (!('socialLinks' in data) || data.socialLinks is map)
@@ -274,15 +275,19 @@ service cloud.firestore {
             && incoming().email.lower() == request.auth.token.email.lower()
             && incoming().role == get(/databases/$(database)/documents/adminInvites/$(inviteDocIdForCaller())).data.role
           ) ||
-          isSuperAdmin()
+          isAdmin()
         );
       allow update: if isValidId(uid)
-        && isSuperAdmin()
+        && isAdmin()
         && isValidAdminUser(incoming(), uid)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(uid) && isSuperAdmin() && uid != request.auth.uid;
+      allow delete: if isValidId(uid)
+        && isAdmin()
+        && uid != request.auth.uid
+        && existing().email.lower() != 'khanrehanmd.123@gmail.com'
+        && existing().email.lower() != 'khanrehanmd.780@gmail.com';
     }
 
     match /adminInvites/{inviteId} {
@@ -292,19 +297,19 @@ service cloud.firestore {
       );
       allow list: if isAdmin();
       allow create: if isValidId(inviteId)
-        && isSuperAdmin()
+        && isAdmin()
         && isValidAdminInvite(incoming(), inviteId)
         && incoming().addedByUid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(inviteId)
-        && isSuperAdmin()
+        && isAdmin()
         && isValidAdminInvite(incoming(), inviteId)
         && incoming().inviteId == existing().inviteId
         && incoming().email == existing().email
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(inviteId) && isSuperAdmin();
+      allow delete: if isValidId(inviteId) && isAdmin();
     }
 
     match /users/{uid} {
@@ -426,7 +431,7 @@ service cloud.firestore {
         && incoming().orderStatus == 'Order Placed'
         && (
           (incoming().paymentMethod == 'cod' && incoming().paymentStatus == 'cod_pending') ||
-          (incoming().paymentMethod == 'razorpay' && incoming().paymentStatus == 'pending_verification')
+          (incoming().paymentMethod == 'upi_qr' && incoming().paymentStatus == 'pending_verification')
         )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
@@ -444,7 +449,7 @@ service cloud.firestore {
         && (
           (
             isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'paymentStatus', 'razorpayPaymentId', 'estimatedDelivery', 'internalNotes', 'statusHistory', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'paymentStatus', 'paymentReference', 'estimatedDelivery', 'internalNotes', 'statusHistory', 'updatedAt'])
           ) ||
           (
             isVerifiedUser()

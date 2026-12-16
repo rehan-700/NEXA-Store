@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Lock, Mail, RefreshCw, ShieldCheck } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
-import { useStore } from '../context/StoreContext';
 import { evaluatePasswordStrength } from '../utils/commerce';
+import { formatGoogleAuthError, useAuth } from '../context/AuthContext';
+import { useStore } from '../context/StoreContext';
 import { signInSchema, signUpSchema } from '../utils/validation';
 
 type AuthMode = 'signin' | 'signup' | 'forgot';
@@ -12,6 +12,8 @@ export function AuthPage() {
   const {
     user,
     authReady,
+    authRedirectError,
+    clearAuthRedirectError,
     signInWithEmail,
     signUpWithEmail,
     signInWithGoogle,
@@ -38,6 +40,13 @@ export function AuthPage() {
   useEffect(() => {
     document.title = `Account Sign In — ${settings.storeName || 'NEXA Store'}`;
   }, [settings.storeName]);
+
+  useEffect(() => {
+    if (authRedirectError) {
+      setErrorMsg(authRedirectError);
+      clearAuthRedirectError();
+    }
+  }, [authRedirectError, clearAuthRedirectError]);
 
   useEffect(() => {
     if (authReady && user && user.emailVerified) {
@@ -134,6 +143,7 @@ export function AuthPage() {
 
   const handleGoogleSignIn = async () => {
     setErrorMsg('');
+    setInfoMsg('');
     setLoading(true);
     try {
       await signInWithGoogle();
@@ -141,7 +151,7 @@ export function AuthPage() {
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
       if (code !== 'auth/popup-closed-by-user') {
-        setErrorMsg('Google sign-in could not be completed. Please try again.');
+        setErrorMsg(formatGoogleAuthError(err));
       }
     } finally {
       setLoading(false);

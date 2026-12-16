@@ -67,6 +67,11 @@ export function HomePage() {
                 src={heroImage}
                 alt={`${settings.storeName || 'NEXA Store'} workspace collection`}
                 referrerPolicy="no-referrer"
+                onError={(e) => {
+                  if (e.currentTarget.src !== HERO_DEFAULT_IMAGE) {
+                    e.currentTarget.src = HERO_DEFAULT_IMAGE;
+                  }
+                }}
                 className="w-full h-full object-cover"
               />
             </div>
@@ -187,6 +192,9 @@ export function HomePage() {
                               alt={cat.name}
                               loading="lazy"
                               referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                e.currentTarget.style.display = 'none';
+                              }}
                               className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                             />
                           ) : null}
@@ -290,6 +298,11 @@ export function HomePage() {
                 alt="NEXA Store materials and build quality"
                 loading="lazy"
                 referrerPolicy="no-referrer"
+                onError={(e) => {
+                  if (e.currentTarget.src !== CRAFT_BANNER_DEFAULT_IMAGE) {
+                    e.currentTarget.src = CRAFT_BANNER_DEFAULT_IMAGE;
+                  }
+                }}
                 className="w-full h-full object-cover"
               />
             </div>

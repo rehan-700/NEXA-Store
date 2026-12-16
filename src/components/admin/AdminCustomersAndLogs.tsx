@@ -1,9 +1,12 @@
 import { useState } from 'react';
+import { Crown, Shield, UserCheck } from 'lucide-react';
 import { doc, updateDoc } from 'firebase/firestore';
+import { DESIGNATED_OWNER_EMAILS, useAuth } from '../../context/AuthContext';
+import { useStore } from '../../context/StoreContext';
 import { db } from '../../lib/firebase';
-import { getMillis } from '../../lib/storeService';
+import { getMillis, promoteCustomerToAdmin } from '../../lib/storeService';
 import { formatCurrencyINR } from '../../utils/commerce';
-import type { AdminAuditLog, ContactMessage, Order, UserProfile } from '../../types/store';
+import type { AdminAuditLog, AdminUser, ContactMessage, Order, UserProfile } from '../../types/store';
 
 interface AdminCustomersAndLogsProps {
   customers: UserProfile[];
@@ -16,12 +19,19 @@ interface AdminCustomersAndLogsProps {
 export function AdminCustomers({
   customers,
   orders,
+  adminUsers,
+  onReload,
 }: {
   customers: UserProfile[];
   orders: Order[];
+  adminUsers: AdminUser[];
+  onReload: () => Promise<void>;
 }) {
+  const { user } = useAuth();
+  const { notify } = useStore();
   const [search, setSearch] = useState('');
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
+  const [promotingRole, setPromotingRole] = useState<'admin' | 'owner' | null>(null);
 
   const filtered = customers.filter((c) => {
     const q = search.trim().toLowerCase();
@@ -36,12 +46,47 @@ export function AdminCustomers({
   const selectedCustomer = customers.find((c) => c.uid === selectedUid) || null;
   const customerOrders = selectedUid ? orders.filter((o) => o.userId === selectedUid) : [];
 
+  const getCustomerAdminRole = (cust: UserProfile): 'owner' | 'admin' | null => {
+    const emailLower = cust.email.trim().toLowerCase();
+    if (DESIGNATED_OWNER_EMAILS.includes(emailLower as (typeof DESIGNATED_OWNER_EMAILS)[number])) {
+      return 'owner';
+    }
+    const found = adminUsers.find(
+      (a) => a.uid === cust.uid || a.email.trim().toLowerCase() === emailLower,
+    );
+    return found ? found.role : null;
+  };
+
+  const handlePromote = async (cust: UserProfile, role: 'admin' | 'owner') => {
+    if (!user) return;
+    setPromotingRole(role);
+    try {
+      await promoteCustomerToAdmin(cust, role, user.uid, user.email || '');
+      await onReload();
+      notify(
+        'success',
+        `${cust.email} is now an ${role === 'owner' ? 'Owner' : 'Admin'}. Their signed-in customer session switches to admin automatically.`,
+      );
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Unable to promote customer.');
+    } finally {
+      setPromotingRole(null);
+    }
+  };
+
+  const selectedRole = selectedCustomer ? getCustomerAdminRole(selectedCustomer) : null;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <h2 className="font-display text-lg font-semibold text-zinc-900">
-          Customers ({filtered.length})
-        </h2>
+        <div>
+          <h2 className="font-display text-lg font-semibold text-zinc-900">
+            Customers ({filtered.length})
+          </h2>
+          <p className="text-xs text-zinc-500 mt-0.5">
+            Select any signed-in customer to inspect orders or promote them to Store Admin / Owner.
+          </p>
+        </div>
         <input
           type="search"
           value={search}
@@ -60,6 +105,7 @@ export function AdminCustomers({
               {filtered.map((cust) => {
                 const custOrders = orders.filter((o) => o.userId === cust.uid);
                 const spend = custOrders.reduce((s, o) => s + o.total, 0);
+                const role = getCustomerAdminRole(cust);
                 return (
                   <button
                     key={cust.uid}
@@ -70,13 +116,20 @@ export function AdminCustomers({
                     }`}
                   >
                     <div className="min-w-0">
-                      <p className="font-medium text-sm text-zinc-900 truncate">
-                        {cust.fullName}
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="font-medium text-sm text-zinc-900 truncate">
+                          {cust.fullName}
+                        </p>
+                        {role && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 bg-blue-50 px-2 py-0.5 rounded">
+                            {role === 'owner' ? 'Owner' : 'Admin'}
+                          </span>
+                        )}
                         {cust.deleteRequested ? (
-                          <span className="ml-2 text-xs text-red-600">(Deletion Requested)</span>
+                          <span className="text-xs text-red-600">(Deletion Requested)</span>
                         ) : null}
-                      </p>
-                      <p className="text-xs text-zinc-500 truncate">
+                      </div>
+                      <p className="text-xs text-zinc-500 truncate mt-0.5">
                         {cust.email} {cust.phone ? `· ${cust.phone}` : ''}
                       </p>
                     </div>
@@ -96,7 +149,7 @@ export function AdminCustomers({
         <div className="lg:col-span-5 bg-white border border-zinc-200 rounded-xl p-5">
           {!selectedCustomer ? (
             <p className="text-sm text-zinc-500 text-center py-8">
-              Select a customer to inspect contact details and order history.
+              Select a customer to inspect contact details, order history, or grant admin access.
             </p>
           ) : (
             <div className="space-y-4">
@@ -104,9 +157,61 @@ export function AdminCustomers({
                 <h3 className="font-display text-base font-semibold text-zinc-900">
                   {selectedCustomer.fullName}
                 </h3>
-                <p className="text-xs text-zinc-600">{selectedCustomer.email}</p>
+                <p className="text-xs text-zinc-600 break-all">{selectedCustomer.email}</p>
                 {selectedCustomer.phone && (
                   <p className="text-xs text-zinc-600">Phone: {selectedCustomer.phone}</p>
+                )}
+                <p className="text-[11px] text-zinc-400 mt-1 font-mono">
+                  UID: {selectedCustomer.uid}
+                </p>
+              </div>
+
+              {/* Direct Customer -> Admin Promotion */}
+              <div className="pt-3 border-t border-zinc-200 space-y-2.5">
+                <p className="text-xs font-semibold text-zinc-800">Role &amp; Admin Access</p>
+                {selectedRole ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-blue-50/50 border border-blue-200/70 rounded-lg">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-800 capitalize">
+                      <UserCheck className="w-3.5 h-3.5" />
+                      Active {selectedRole}
+                    </span>
+                    {selectedRole === 'admin' && (
+                      <button
+                        type="button"
+                        disabled={promotingRole !== null}
+                        onClick={() => void handlePromote(selectedCustomer, 'owner')}
+                        className="px-2.5 py-1 text-xs font-medium bg-white border border-zinc-200 rounded-md hover:bg-zinc-50"
+                      >
+                        Upgrade to Owner
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <p className="text-xs text-zinc-500">
+                      Granting admin access immediately switches this customer&apos;s session to the Admin Dashboard.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={promotingRole !== null}
+                        onClick={() => void handlePromote(selectedCustomer, 'admin')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 disabled:opacity-60"
+                      >
+                        <Shield className="w-3.5 h-3.5" />
+                        <span>{promotingRole === 'admin' ? 'Promoting...' : 'Make Admin'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={promotingRole !== null}
+                        onClick={() => void handlePromote(selectedCustomer, 'owner')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-zinc-200 text-zinc-800 rounded-lg hover:bg-zinc-50 disabled:opacity-60"
+                      >
+                        <Crown className="w-3.5 h-3.5 text-blue-600" />
+                        <span>{promotingRole === 'owner' ? 'Promoting...' : 'Make Owner'}</span>
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
 

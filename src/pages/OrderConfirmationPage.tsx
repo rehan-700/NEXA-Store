@@ -99,9 +99,17 @@ export function OrderConfirmationPage() {
             <p className="text-zinc-700">
               Method:{' '}
               <span className="font-medium text-zinc-900">
-                {order.paymentMethod === 'cod' ? 'Cash on Delivery' : 'Razorpay Online'}
+                {order.paymentMethod === 'cod'
+                  ? 'Cash on Delivery'
+                  : order.paymentMethodLabel || 'Online Payment (UPI / QR)'}
               </span>
             </p>
+            {order.paymentReference && (
+              <p className="text-zinc-700">
+                Payment Ref:{' '}
+                <span className="font-mono font-medium text-zinc-900">{order.paymentReference}</span>
+              </p>
+            )}
             <p className="text-zinc-700">
               Payment Status:{' '}
               <span className="font-medium text-zinc-900 capitalize">
@@ -130,7 +138,15 @@ export function OrderConfirmationPage() {
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-11 h-11 rounded-md bg-zinc-100 overflow-hidden shrink-0 flex items-center justify-center">
                     {item.image ? (
-                      <img src={item.image} alt={item.name} className="w-full h-full object-cover" />
+                      <img
+                        src={item.image}
+                        alt={item.name}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                        }}
+                        className="w-full h-full object-cover"
+                      />
                     ) : (
                       <Package className="w-4 h-4 text-zinc-400" />
                     )}

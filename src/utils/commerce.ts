@@ -123,7 +123,10 @@ export function sanitizeImageUrl(url: string | undefined | null): string {
   if (!url || typeof url !== 'string') return '';
   const trimmed = url.trim();
   if (!trimmed) return '';
-  if (trimmed.startsWith('/src/assets/')) {
+  if (trimmed.startsWith('/src/assets/') || trimmed.startsWith('/assets/')) {
+    return trimmed;
+  }
+  if (/^data:image\/(webp|png|jpeg|jpg|gif|avif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
     return trimmed;
   }
   try {

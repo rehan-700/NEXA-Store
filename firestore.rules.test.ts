@@ -25,13 +25,14 @@ test('Firestore rules enforce Dirty Dozen security boundaries', () => {
   // 1. Users cannot assign admin roles via hasOnly
   assert.match(rulesText, /isValidUserProfile\(data, uid\)/);
   assert.match(rulesText, /hasOnly\(\['uid', 'fullName', 'email', 'phone'/);
-  // 2. Both designated owner emails and email-based adminInvites are guarded by email_verified
+  // 2. Both designated owner emails and email-based adminInvites are guarded by email_verified & isAdmin()
   assert.match(rulesText, /khanrehanmd\.123@gmail\.com/);
   assert.match(rulesText, /khanrehanmd\.780@gmail\.com/);
-  assert.match(rulesText, /match \/adminInvites\/\{inviteId\}[\s\S]*isSuperAdmin\(\)/);
-  // 3. Orders lock paymentStatus and orderStatus on customer create
+  assert.match(rulesText, /match \/adminInvites\/\{inviteId\}[\s\S]*isAdmin\(\)/);
+  // 3. Orders lock paymentStatus and orderStatus on customer create (COD & UPI QR)
   assert.match(rulesText, /incoming\(\)\.orderStatus == 'Order Placed'/);
-  assert.match(rulesText, /incoming\(\)\.paymentStatus == 'cod_pending'/);
+  assert.match(rulesText, /incoming\(\)\.paymentMethod == 'cod' && incoming\(\)\.paymentStatus == 'cod_pending'/);
+  assert.match(rulesText, /incoming\(\)\.paymentMethod == 'upi_qr' && incoming\(\)\.paymentStatus == 'pending_verification'/);
   // 4. Orders forbid customer updates to orderStatus/paymentStatus/total
   assert.match(rulesText, /affectedKeys\(\)\.hasOnly\(\['cancellationRequested', 'cancellationReason', 'updatedAt'\]\)/);
   // 5. Audit logs are immutable

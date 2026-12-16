@@ -20,6 +20,7 @@ import {
   fetchAllAdminCustomers,
   fetchAllAdminOrders,
   fetchAllAdminProducts,
+  fetchAllAdminUsers,
 } from '../lib/storeService';
 import { AdminCategories } from '../components/admin/AdminCategories';
 import { AdminCustomers, AdminLogsAndInbox } from '../components/admin/AdminCustomersAndLogs';
@@ -31,6 +32,7 @@ import { AdminProfileSection, AdminSettings } from '../components/admin/AdminSet
 import { AdminTeamAccess } from '../components/admin/AdminTeamAccess';
 import type {
   AdminAuditLog,
+  AdminUser,
   Category,
   ContactMessage,
   Order,
@@ -59,6 +61,7 @@ function AdminDashboardContent() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [customers, setCustomers] = useState<UserProfile[]>([]);
+  const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
   const [messages, setMessages] = useState<ContactMessage[]>([]);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
 
@@ -69,11 +72,12 @@ function AdminDashboardContent() {
   const loadAdminData = useCallback(async () => {
     setLoading(true);
     try {
-      const [prods, cats, ords, custs, msgs, logs] = await Promise.all([
+      const [prods, cats, ords, custs, admins, msgs, logs] = await Promise.all([
         fetchAllAdminProducts(),
         fetchAllAdminCategories(),
         fetchAllAdminOrders(),
         fetchAllAdminCustomers(),
+        fetchAllAdminUsers(),
         fetchAdminContactMessages(),
         fetchAdminAuditLogs(),
       ]);
@@ -81,6 +85,7 @@ function AdminDashboardContent() {
       setCategories(cats);
       setOrders(ords);
       setCustomers(custs);
+      setAdminUsers(admins);
       setMessages(msgs);
       setAuditLogs(logs);
     } finally {
@@ -185,7 +190,12 @@ function AdminDashboardContent() {
             />
           )}
           {tab === 'customers' && (
-            <AdminCustomers customers={customers} orders={orders} />
+            <AdminCustomers
+              customers={customers}
+              orders={orders}
+              adminUsers={adminUsers}
+              onReload={loadAdminData}
+            />
           )}
           {tab === 'inbox' && (
             <AdminLogsAndInbox

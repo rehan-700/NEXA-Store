@@ -2,25 +2,28 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import {
   createUserWithEmailAndPassword,
   EmailAuthProvider,
+  getRedirectResult,
   onAuthStateChanged,
   reauthenticateWithCredential,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updatePassword,
   updateProfile,
   type User,
 } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   claimOwnerAdminDoc,
   fetchMyAdminInvite,
+  hashEmailToInviteId,
   upsertUserProfile,
 } from '../lib/storeService';
-import type { AdminUser, UserProfile } from '../types/store';
+import type { AdminInvite, AdminUser, UserProfile } from '../types/store';
 
 export const DESIGNATED_OWNER_EMAILS = [
   'khanrehanmd.123@gmail.com',
@@ -39,6 +42,8 @@ interface AuthContextValue {
   isAdmin: boolean;
   isOwner: boolean;
   authReady: boolean;
+  authRedirectError: string | null;
+  clearAuthRedirectError: () => void;
   signUpWithEmail: (fullName: string, email: string, password: string) => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
@@ -52,12 +57,31 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+export function formatGoogleAuthError(err: unknown): string {
+  const code = (err as { code?: string })?.code || '';
+  if (code === 'auth/unauthorized-domain') {
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+    return `Domain "${host}" is not authorized in Firebase Authentication. Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains.`;
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Google Sign-In is not enabled in Firebase Console → Authentication → Sign-in method.';
+  }
+  if (code === 'auth/account-exists-with-different-credential') {
+    return 'An account already exists with this email using a different sign-in method. Sign in with Email & Password instead.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Browser blocked the Google pop-up window. Redirecting to Google Sign-In...';
+  }
+  return 'Google sign-in could not be completed. Please try again.';
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
-  const [, setSessionTick] = useState(0);
+  const [sessionTick, setSessionTick] = useState(0);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [adminRecord, setAdminRecord] = useState<AdminUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [authRedirectError, setAuthRedirectError] = useState<string | null>(null);
   const signingUpRef = useRef(false);
   const inFlightSyncRef = useRef<Map<string, Promise<void>>>(new Map());
 
@@ -150,7 +174,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             }
           }
         } catch {
-          // Non-admin customers do not have an admins/{uid} doc; fallback for designated owners
           if (isDesignatedOwnerEmail(normalizedEmail)) {
             setAdminRecord({
               uid: firebaseUser.uid,
@@ -175,8 +198,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Process any pending Google redirect result and subscribe to auth state
   useEffect(() => {
+    let mounted = true;
+    getRedirectResult(auth)
+      .then((res) => {
+        if (mounted && res?.user) {
+          void loadUserRecords(res.user).catch((err) => console.error(err));
+        }
+      })
+      .catch((err) => {
+        if (mounted) {
+          const code = (err as { code?: string })?.code || '';
+          if (code && code !== 'auth/no-current-user') {
+            setAuthRedirectError(formatGoogleAuthError(err));
+          }
+        }
+      });
+
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      if (!mounted) return;
       setUser(firebaseUser);
       if (firebaseUser) {
         if (!signingUpRef.current) {
@@ -190,10 +231,74 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setProfile(null);
         setAdminRecord(null);
       }
-      setAuthReady(true);
+      if (mounted) setAuthReady(true);
     });
-    return unsubscribe;
+
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
   }, [loadUserRecords]);
+
+  // Real-time admin status synchronization: when an admin promotes a signed-in customer,
+  // their session switches to admin automatically without requiring sign-out or page reload.
+  useEffect(() => {
+    if (!user || !user.emailVerified) {
+      return;
+    }
+
+    const normalizedEmail = (user.email || '').trim().toLowerCase();
+    const unsubAdmin = onSnapshot(
+      doc(db, 'admins', user.uid),
+      (snap) => {
+        if (snap.exists()) {
+          setAdminRecord(snap.data() as AdminUser);
+        } else if (!isDesignatedOwnerEmail(normalizedEmail)) {
+          setAdminRecord(null);
+        }
+      },
+      () => {
+        // Ignore transient permission checks before token refresh
+      },
+    );
+
+    let cancelled = false;
+    let unsubInvite: (() => void) | undefined;
+    if (normalizedEmail) {
+      void hashEmailToInviteId(normalizedEmail).then((inviteId) => {
+        if (cancelled) return;
+        unsubInvite = onSnapshot(
+          doc(db, 'adminInvites', inviteId),
+          (snap) => {
+            if (snap.exists()) {
+              const invite = snap.data() as AdminInvite;
+              void claimOwnerAdminDoc(
+                user.uid,
+                normalizedEmail,
+                user.displayName?.trim() || 'Store Admin',
+                invite.role,
+              )
+                .then((claimed) => {
+                  if (!cancelled) setAdminRecord(claimed);
+                })
+                .catch(() => {
+                  // Ignore if already claimed concurrently
+                });
+            }
+          },
+          () => {
+            // Ignore transient permission checks
+          },
+        );
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      unsubAdmin();
+      if (unsubInvite) unsubInvite();
+    };
+  }, [user, user?.uid, user?.emailVerified, sessionTick]);
 
   const signUpWithEmail = async (fullName: string, email: string, password: string) => {
     signingUpRef.current = true;
@@ -222,8 +327,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signInWithGoogle = async () => {
-    const cred = await signInWithPopup(auth, googleProvider);
-    await loadUserRecords(cred.user);
+    setAuthRedirectError(null);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      await loadUserRecords(cred.user);
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        code === 'auth/cancelled-popup-request'
+      ) {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
+      throw err;
+    }
   };
 
   const sendVerification = async () => {
@@ -279,6 +398,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             (adminRecord?.role === 'owner' || isDesignatedOwnerEmail(user?.email)),
         ),
         authReady,
+        authRedirectError,
+        clearAuthRedirectError: () => setAuthRedirectError(null),
         signUpWithEmail,
         signInWithEmail,
         signInWithGoogle,

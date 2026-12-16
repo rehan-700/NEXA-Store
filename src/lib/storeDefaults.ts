@@ -14,6 +14,15 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
     estimatedDeliveryText: '',
     codEnabled: true,
   },
+  onlinePaymentSettings: {
+    enabled: false,
+    methodLabel: 'UPI / Paytm / PhonePe / Google Pay',
+    upiId: '',
+    accountName: 'NEXA Store',
+    qrCodeImage: '',
+    instructions:
+      'Scan the payment QR code using Paytm, PhonePe, Google Pay, or any UPI app, complete the transfer, and enter your UTR / Transaction Reference ID below.',
+  },
   homepageSettings: {
     announcementText: 'Complimentary shipping on orders above ₹2,999 across India.',
     announcementEnabled: true,
@@ -52,7 +61,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
       {
         question: 'Which payment methods are supported?',
         answer:
-          'Cash on Delivery is available when enabled in store settings. Razorpay online payments are activated automatically once server payment credentials and webhooks are configured.',
+          'Cash on Delivery is available when enabled in store settings. Online UPI / QR Code payments (Paytm, PhonePe, Google Pay, and any UPI app) appear automatically when configured by the store administrator.',
       },
       {
         question: 'How can I track my order status?',

@@ -15,6 +15,7 @@ export function ProductDetailsPage() {
   const [product, setProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedImageIdx, setSelectedImageIdx] = useState(0);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [selectedVariations, setSelectedVariations] = useState<Record<string, string>>({});
   const [quantity, setQuantity] = useState(1);
 
@@ -138,11 +139,12 @@ export function ProductDetailsPage() {
         {/* Sticky Media Gallery */}
         <div className="lg:col-span-7 space-y-4">
           <div className="aspect-[4/3] w-full rounded-xl overflow-hidden bg-zinc-100 border border-zinc-200/80">
-            {currentImg ? (
+            {currentImg && !failedImages[currentImg] ? (
               <img
                 src={currentImg}
                 alt={product.name}
                 referrerPolicy="no-referrer"
+                onError={() => setFailedImages((prev) => ({ ...prev, [currentImg]: true }))}
                 className="w-full h-full object-cover"
               />
             ) : (
@@ -167,12 +169,19 @@ export function ProductDetailsPage() {
                       : 'border-zinc-200 hover:border-zinc-400'
                   }`}
                 >
-                  <img
-                    src={img}
-                    alt={`${product.name} view ${idx + 1}`}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
+                  {!failedImages[img] ? (
+                    <img
+                      src={img}
+                      alt={`${product.name} view ${idx + 1}`}
+                      referrerPolicy="no-referrer"
+                      onError={() => setFailedImages((prev) => ({ ...prev, [img]: true }))}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center bg-zinc-100 text-zinc-400">
+                      <Package className="w-4 h-4" />
+                    </div>
+                  )}
                 </button>
               ))}
             </div>

@@ -17,11 +17,7 @@ export interface ToastMessage {
 }
 
 export interface ServerConfigStatus {
-  razorpayConfigured: boolean;
-  webhookConfigured: boolean;
   emailConfigured: boolean;
-  keyId: string | null;
-  bootstrapSecretConfigured: boolean;
 }
 
 interface StoreContextValue {
@@ -82,11 +78,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [announcementDismissed, setAnnouncementDismissed] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [serverConfig, setServerConfig] = useState<ServerConfigStatus>({
-    razorpayConfigured: false,
-    webhookConfigured: false,
     emailConfigured: false,
-    keyId: null,
-    bootstrapSecretConfigured: false,
   });
 
   const notify = useCallback((type: ToastMessage['type'], message: string) => {
@@ -123,12 +115,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     void refreshCatalog();
     fetch('/api/payments/config-status')
-      .then((r) => (r.ok ? r.json() : null))
+      .then(async (r) => {
+        const ct = r.headers.get('content-type') || '';
+        if (!r.ok || !ct.toLowerCase().includes('application/json')) return null;
+        return r.json();
+      })
       .then((data) => {
-        if (data) setServerConfig(data as ServerConfigStatus);
+        if (data && typeof data === 'object' && 'emailConfigured' in data) {
+          setServerConfig({ emailConfigured: Boolean((data as { emailConfigured?: boolean }).emailConfigured) });
+        }
       })
       .catch(() => {
-        // Keep safe defaults
+        // Static deployment or offline: keep safe defaults
       });
   }, [refreshCatalog]);
 

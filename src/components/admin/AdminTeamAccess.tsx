@@ -19,11 +19,11 @@ const grantEmailSchema = z.object({
 });
 
 export function AdminTeamAccess() {
-  const { user, isOwner } = useAuth();
+  const { user, isAdmin, notify: _unused } = { ...useAuth(), notify: undefined };
   const { notify } = useStore();
 
   const [emailInput, setEmailInput] = useState('');
-  const [roleInput, setRoleInput] = useState<'owner' | 'admin'>('owner');
+  const [roleInput, setRoleInput] = useState<'owner' | 'admin'>('admin');
   const [submitting, setSubmitting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
@@ -52,8 +52,8 @@ export function AdminTeamAccess() {
 
   const handleGrant = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !isOwner) {
-      notify('error', 'Only store owners can grant or change admin access.');
+    if (!user || !isAdmin) {
+      notify('error', 'Administrator verification required.');
       return;
     }
 
@@ -73,7 +73,7 @@ export function AdminTeamAccess() {
       );
       notify(
         'success',
-        `${parsed.data.email.toLowerCase()} now has ${parsed.data.role === 'owner' ? 'Owner' : 'Admin'} access once signed in with a verified email.`,
+        `${parsed.data.email.toLowerCase()} granted ${parsed.data.role === 'owner' ? 'Owner' : 'Admin'} access. If signed in as a customer, their session switches to Admin automatically.`,
       );
       setEmailInput('');
       await loadTeam();
@@ -85,7 +85,7 @@ export function AdminTeamAccess() {
   };
 
   const handleRoleToggle = async (admin: AdminUser) => {
-    if (!isOwner) return;
+    if (!isAdmin) return;
     if (admin.uid === user?.uid) {
       notify('error', 'You cannot demote your own active session.');
       return;
@@ -171,11 +171,11 @@ export function AdminTeamAccess() {
             </h2>
           </div>
           <p className="text-sm text-zinc-600">
-            Add any email address below to make them an Owner or Admin. Access activates automatically as soon as they sign in with a verified email (such as Continue with Google or verified Email/Password).
+            Enter a customer&apos;s email below (or promote directly from the Customers tab). If they have already signed in, their account upgrades to Admin/Owner live; otherwise it activates automatically on their next verified sign-in.
           </p>
         </div>
 
-        {isOwner ? (
+        {isAdmin && (
           <form onSubmit={handleGrant} className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-2">
             <div className="sm:col-span-6">
               <label htmlFor="grant-admin-email" className="block text-xs font-medium text-zinc-700 mb-1">
@@ -187,7 +187,7 @@ export function AdminTeamAccess() {
                 required
                 value={emailInput}
                 onChange={(e) => setEmailInput(e.target.value)}
-                placeholder="partner@example.com"
+                placeholder="customer@example.com"
                 className="w-full px-3.5 py-2.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
@@ -202,8 +202,8 @@ export function AdminTeamAccess() {
                 onChange={(e) => setRoleInput(e.target.value as 'owner' | 'admin')}
                 className="w-full px-3 py-2.5 text-sm border border-zinc-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
               >
-                <option value="owner">Owner (Full + Team)</option>
                 <option value="admin">Admin (Operations)</option>
+                <option value="owner">Owner (Full + Team)</option>
               </select>
             </div>
 
@@ -214,14 +214,10 @@ export function AdminTeamAccess() {
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 disabled:opacity-60"
               >
                 <MailPlus className="w-4 h-4" />
-                <span>{submitting ? 'Adding...' : 'Add Access'}</span>
+                <span>{submitting ? 'Adding...' : 'Make Admin'}</span>
               </button>
             </div>
           </form>
-        ) : (
-          <div className="p-4 bg-zinc-50 border border-zinc-200 rounded-lg text-xs text-zinc-600">
-            Only accounts with the <span className="font-semibold text-zinc-900">Owner</span> role can add or remove other owners and admins.
-          </div>
         )}
       </div>
 
@@ -275,7 +271,7 @@ export function AdminTeamAccess() {
                   </div>
                 </div>
 
-                {isOwner && !row.isPrimaryOwner && !isSelf && (
+                {isAdmin && !row.isPrimaryOwner && !isSelf && (
                   <div className="flex items-center gap-2 shrink-0">
                     {row.activeAdmin && (
                       <button

@@ -66,6 +66,9 @@ export function CartPage() {
                         src={img}
                         alt={item.name}
                         referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                        }}
                         className="w-full h-full object-cover"
                       />
                     ) : null}

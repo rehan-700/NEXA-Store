@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { RefreshCw, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useStore } from '../../context/StoreContext';
-import { getAuthHeader, getMillis, updateAdminOrder } from '../../lib/storeService';
+import { getAuthHeader, getMillis, safeFetchJson, updateAdminOrder } from '../../lib/storeService';
 import {
   ALL_ORDER_STATUSES,
   canTransitionOrderStatus,
@@ -18,7 +18,7 @@ interface AdminOrdersProps {
 
 export function AdminOrders({ orders, initialSelectedOrderId, onReload }: AdminOrdersProps) {
   const { user } = useAuth();
-  const { serverConfig, notify } = useStore();
+  const { notify } = useStore();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
@@ -28,7 +28,6 @@ export function AdminOrders({ orders, initialSelectedOrderId, onReload }: AdminO
   const [estimatedDelivery, setEstimatedDelivery] = useState('');
   const [internalNotes, setInternalNotes] = useState('');
   const [saving, setSaving] = useState(false);
-  const [refunding, setRefunding] = useState(false);
 
   useEffect(() => {
     if (initialSelectedOrderId) {
@@ -91,7 +90,7 @@ export function AdminOrders({ orders, initialSelectedOrderId, onReload }: AdminO
           'Content-Type': 'application/json',
           ...(await getAuthHeader()),
         };
-        void fetch('/api/notifications/order-event', {
+        void safeFetchJson('/api/notifications/order-event', {
           method: 'POST',
           headers,
           body: JSON.stringify({
@@ -101,7 +100,7 @@ export function AdminOrders({ orders, initialSelectedOrderId, onReload }: AdminO
             statusLabel: nextStatus,
             total: selectedOrder.total,
           }),
-        });
+        }).catch(() => null);
       }
 
       await onReload();
@@ -111,57 +110,6 @@ export function AdminOrders({ orders, initialSelectedOrderId, onReload }: AdminO
       notify('error', err instanceof Error ? err.message : 'Unable to update order.');
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleInitiateRefund = async () => {
-    if (!selectedOrder) return;
-    if (!selectedOrder.razorpayPaymentId) {
-      notify('error', 'No Razorpay payment ID recorded for this order.');
-      return;
-    }
-    setRefunding(true);
-    try {
-      const headers = {
-        'Content-Type': 'application/json',
-        ...(await getAuthHeader()),
-      };
-      const res = await fetch('/api/payments/razorpay/refund', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          razorpayPaymentId: selectedOrder.razorpayPaymentId,
-          amountRupees: selectedOrder.total,
-          notes: `Admin refund for ${selectedOrder.orderId}`,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Refund API request failed.');
-      }
-
-      const history = [
-        ...(selectedOrder.statusHistory || []),
-        {
-          status: 'Refund Initiated' as OrderStatus,
-          note: `Razorpay Refund ID: ${data.refundId}`,
-          updatedBy: user?.email || 'admin',
-          timestamp: new Date().toISOString(),
-        },
-      ];
-      await updateAdminOrder(selectedOrder.orderId, {
-        orderStatus: 'Refund Initiated',
-        paymentStatus: 'refund_initiated',
-        internalNotes: `${internalNotes}\nRazorpay Refund ID: ${data.refundId}`.trim(),
-        statusHistory: history.slice(-30),
-      });
-      await onReload();
-      setSelectedOrder(null);
-      notify('success', `Razorpay refund initiated (${data.refundId}).`);
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Refund failed.');
-    } finally {
-      setRefunding(false);
     }
   };
 
@@ -232,8 +180,16 @@ export function AdminOrders({ orders, initialSelectedOrderId, onReload }: AdminO
                         <span className="block text-[11px] text-amber-700">Cancel Requested</span>
                       )}
                     </td>
-                    <td className="px-5 py-3.5 text-xs text-zinc-600 capitalize">
-                      {ord.paymentMethod.toUpperCase()} · {ord.paymentStatus.replace(/_/g, ' ')}
+                    <td className="px-5 py-3.5 text-xs text-zinc-600">
+                      <span className="capitalize">
+                        {ord.paymentMethod === 'cod' ? 'COD' : ord.paymentMethodLabel || 'UPI / QR'}
+                      </span>{' '}
+                      · <span className="capitalize">{ord.paymentStatus.replace(/_/g, ' ')}</span>
+                      {ord.paymentReference && (
+                        <span className="block font-mono text-[11px] text-zinc-500">
+                          Ref: {ord.paymentReference}
+                        </span>
+                      )}
                     </td>
                     <td className="px-5 py-3.5 text-right font-semibold text-zinc-900 tabular-nums">
                       {formatCurrencyINR(ord.total)}
@@ -303,9 +259,17 @@ export function AdminOrders({ orders, initialSelectedOrderId, onReload }: AdminO
                 <p className="text-zinc-600">Shipping: {formatCurrencyINR(selectedOrder.shipping)}</p>
                 <p className="text-zinc-600">Tax: {formatCurrencyINR(selectedOrder.tax)}</p>
                 <p className="font-semibold text-zinc-900">Total: {formatCurrencyINR(selectedOrder.total)}</p>
-                {selectedOrder.razorpayPaymentId && (
-                  <p className="font-mono text-[11px] text-zinc-500 pt-1">
-                    RZP Pay ID: {selectedOrder.razorpayPaymentId}
+                <p className="text-zinc-600 pt-1">
+                  Method:{' '}
+                  <span className="font-medium text-zinc-900">
+                    {selectedOrder.paymentMethod === 'cod'
+                      ? 'Cash on Delivery'
+                      : selectedOrder.paymentMethodLabel || 'Online Payment (UPI / QR)'}
+                  </span>
+                </p>
+                {selectedOrder.paymentReference && (
+                  <p className="font-mono text-[11px] text-blue-700 bg-blue-50 px-2 py-1 rounded inline-block mt-1">
+                    UTR / Ref: {selectedOrder.paymentReference}
                   </p>
                 )}
               </div>
@@ -395,39 +359,21 @@ export function AdminOrders({ orders, initialSelectedOrderId, onReload }: AdminO
                 />
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                {selectedOrder.paymentMethod === 'razorpay' &&
-                selectedOrder.razorpayPaymentId &&
-                selectedOrder.paymentStatus !== 'refunded' ? (
-                  <button
-                    type="button"
-                    disabled={!serverConfig.razorpayConfigured || refunding}
-                    onClick={() => void handleInitiateRefund()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-red-200 text-red-700 rounded-lg hover:bg-red-50 disabled:opacity-50"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>{refunding ? 'Initiating Refund...' : 'Initiate Razorpay Refund'}</span>
-                  </button>
-                ) : (
-                  <span />
-                )}
-
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedOrder(null)}
-                    className="px-4 py-2 text-xs font-medium border border-zinc-200 rounded-lg"
-                  >
-                    Close
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={saving}
-                    className="px-4 py-2 text-xs font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700"
-                  >
-                    {saving ? 'Saving...' : 'Update Order'}
-                  </button>
-                </div>
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedOrder(null)}
+                  className="px-4 py-2 text-xs font-medium border border-zinc-200 rounded-lg"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="px-4 py-2 text-xs font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+                >
+                  {saving ? 'Saving...' : 'Update Order'}
+                </button>
               </div>
             </form>
           </div>

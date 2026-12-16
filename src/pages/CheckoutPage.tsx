@@ -1,43 +1,32 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { AlertCircle, CheckCircle2, CreditCard, Lock, Truck } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Copy,
+  Lock,
+  QrCode,
+  Smartphone,
+  Truck,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
 import {
+  computeAuthoritativeOrderFromFirestore,
   fetchCustomerAddresses,
   getAuthHeader,
   placeVerifiedOrderInFirestore,
+  safeFetchJson,
   saveCustomerAddress,
 } from '../lib/storeService';
-import { calculateOrderTotals, formatCurrencyINR } from '../utils/commerce';
+import { calculateOrderTotals, formatCurrencyINR, sanitizeImageUrl } from '../utils/commerce';
 import { customerAddressSchema } from '../utils/validation';
 import type { CustomerDetails, OrderItemSnapshot, PaymentMethod, SavedAddress } from '../types/store';
 
-declare global {
-  interface Window {
-    Razorpay?: new (options: Record<string, unknown>) => {
-      open: () => void;
-    };
-  }
-}
-
-function loadRazorpayScript(): Promise<boolean> {
-  return new Promise((resolve) => {
-    if (window.Razorpay) {
-      resolve(true);
-      return;
-    }
-    const script = document.createElement('script');
-    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
-  });
-}
-
 export function CheckoutPage() {
   const { user, profile, authReady, sendVerification, refreshUserSession } = useAuth();
-  const { cart, settings, serverConfig, clearCart, refreshCatalog, notify } = useStore();
+  const { cart, settings, clearCart, refreshCatalog, notify } = useStore();
   const navigate = useNavigate();
 
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
@@ -57,9 +46,18 @@ export function CheckoutPage() {
     instructions: '',
   });
 
+  const onlineSettings = settings.onlinePaymentSettings;
+  const qrImageUrl = sanitizeImageUrl(onlineSettings?.qrCodeImage);
+  const upiId = (onlineSettings?.upiId || '').trim();
+  const onlineQrConfigured = Boolean(onlineSettings?.enabled && (qrImageUrl || upiId));
+  const onlineMethodLabel = (onlineSettings?.methodLabel || '').trim() || 'Online Payment (UPI / QR Code)';
+
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
-    serverConfig.razorpayConfigured ? 'razorpay' : 'cod',
+    onlineQrConfigured ? 'upi_qr' : 'cod',
   );
+  const [paymentReference, setPaymentReference] = useState('');
+  const [copiedUpi, setCopiedUpi] = useState(false);
+  const [qrImgError, setQrImgError] = useState(false);
   const [fieldError, setFieldError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -68,12 +66,18 @@ export function CheckoutPage() {
   }, [settings.storeName]);
 
   useEffect(() => {
-    if (serverConfig.razorpayConfigured) {
-      setPaymentMethod('razorpay');
-    } else {
+    setQrImgError(false);
+  }, [qrImageUrl]);
+
+  useEffect(() => {
+    if (onlineQrConfigured && !settings.shippingSettings.codEnabled) {
+      setPaymentMethod('upi_qr');
+    } else if (!onlineQrConfigured && settings.shippingSettings.codEnabled) {
       setPaymentMethod('cod');
+    } else if (onlineQrConfigured) {
+      setPaymentMethod((prev) => prev || 'upi_qr');
     }
-  }, [serverConfig.razorpayConfigured]);
+  }, [onlineQrConfigured, settings.shippingSettings.codEnabled]);
 
   useEffect(() => {
     if (!authReady || !user) return;
@@ -231,6 +235,24 @@ export function CheckoutPage() {
     settings.shippingSettings,
   );
 
+  const upiDeepLink = upiId
+    ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(
+        onlineSettings?.accountName || settings.storeName || 'NEXA Store',
+      )}&am=${estimate.total.toFixed(2)}&cu=INR`
+    : '';
+
+  const handleCopyUpi = async () => {
+    if (!upiId) return;
+    try {
+      await navigator.clipboard.writeText(upiId);
+      setCopiedUpi(true);
+      notify('success', 'UPI ID copied.');
+      setTimeout(() => setCopiedUpi(false), 2000);
+    } catch {
+      notify('error', 'Unable to copy automatically. Please copy the UPI ID manually.');
+    }
+  };
+
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setFieldError('');
@@ -246,8 +268,14 @@ export function CheckoutPage() {
       return;
     }
 
-    if (paymentMethod === 'razorpay' && !serverConfig.razorpayConfigured) {
-      setFieldError('Online payment is currently unavailable. Select Cash on Delivery.');
+    if (paymentMethod === 'upi_qr' && !onlineQrConfigured) {
+      setFieldError('Online payment is not configured yet. Please choose Cash on Delivery.');
+      return;
+    }
+
+    const trimmedRef = paymentReference.trim();
+    if (paymentMethod === 'upi_qr' && trimmedRef.length < 4) {
+      setFieldError('Enter your UPI / Paytm transaction ID or UTR number (at least 4 characters) after completing payment.');
       return;
     }
 
@@ -258,32 +286,14 @@ export function CheckoutPage() {
         ...(await getAuthHeader()),
       };
 
-      // Step 1: Server-side authoritative calculation & stock validation
-      const calcRes = await fetch('/api/checkout/calculate', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          items: cart.map((item) => ({
-            productId: item.productId,
-            quantity: item.quantity,
-            selectedVariations: item.selectedVariations,
-          })),
-        }),
-      });
-      const calcData = await calcRes.json();
-      if (!calcRes.ok) {
-        throw new Error(calcData.error || 'Unable to verify checkout totals.');
-      }
+      const itemPayload = cart.map((item) => ({
+        productId: item.productId,
+        quantity: item.quantity,
+        selectedVariations: item.selectedVariations,
+      }));
 
-      const {
-        orderId,
-        itemsSnapshot,
-        subtotal,
-        shipping,
-        tax,
-        total,
-        serverVerificationToken,
-      } = calcData as {
+      // Step 1: Try Express API calculation first; fall back cleanly to authoritative Firestore calculation on static hosts (Netlify, etc.)
+      const apiCalc = await safeFetchJson<{
         orderId: string;
         itemsSnapshot: OrderItemSnapshot[];
         subtotal: number;
@@ -291,160 +301,60 @@ export function CheckoutPage() {
         tax: number;
         total: number;
         serverVerificationToken: string;
-      };
+      }>('/api/checkout/calculate', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ items: itemPayload }),
+      });
+
+      const resolvedOrder =
+        apiCalc || (await computeAuthoritativeOrderFromFirestore(itemPayload));
 
       if (saveAddressToAccount && selectedAddressId === 'new') {
         await saveCustomerAddress(user.uid, { ...parsedAddr.data, label: 'Delivery' });
       }
 
-      if (paymentMethod === 'cod') {
-        await placeVerifiedOrderInFirestore({
-          orderId,
-          userId: user.uid,
-          customerDetails: parsedAddr.data,
-          itemsSnapshot,
-          subtotal,
-          shipping,
-          tax,
-          total,
-          paymentMethod: 'cod',
-          paymentStatus: 'cod_pending',
-          serverVerificationToken,
-          estimatedDelivery: settings.shippingSettings.estimatedDeliveryText || undefined,
-        });
+      await placeVerifiedOrderInFirestore({
+        orderId: resolvedOrder.orderId,
+        userId: user.uid,
+        customerDetails: parsedAddr.data,
+        itemsSnapshot: resolvedOrder.itemsSnapshot,
+        subtotal: resolvedOrder.subtotal,
+        shipping: resolvedOrder.shipping,
+        tax: resolvedOrder.tax,
+        total: resolvedOrder.total,
+        paymentMethod,
+        paymentStatus: paymentMethod === 'cod' ? 'cod_pending' : 'pending_verification',
+        paymentMethodLabel: paymentMethod === 'cod' ? 'Cash on Delivery' : onlineMethodLabel,
+        paymentReference: paymentMethod === 'upi_qr' ? trimmedRef : undefined,
+        serverVerificationToken: apiCalc?.serverVerificationToken,
+        estimatedDelivery: settings.shippingSettings.estimatedDeliveryText || undefined,
+      });
 
-        // Fire non-blocking email notification
-        void fetch('/api/notifications/order-event', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            to: parsedAddr.data.email,
-            orderId,
-            eventType: 'order_placed',
-            statusLabel: 'Order Placed',
-            total,
-          }),
-        });
-
-        await clearCart();
-        await refreshCatalog();
-        notify('success', `Order ${orderId} placed successfully.`);
-        navigate(`/order-confirmation/${orderId}`, { replace: true });
-        return;
-      }
-
-      // Razorpay Flow
-      const loaded = await loadRazorpayScript();
-      if (!loaded || !window.Razorpay) {
-        throw new Error('Could not load Razorpay checkout SDK. Check your connection.');
-      }
-
-      const rzpCreateRes = await fetch('/api/payments/razorpay/create-order', {
+      // Non-blocking notification when backend server is active
+      void safeFetchJson('/api/notifications/order-event', {
         method: 'POST',
         headers,
         body: JSON.stringify({
-          orderId,
-          items: cart.map((item) => ({
-            productId: item.productId,
-            quantity: item.quantity,
-            selectedVariations: item.selectedVariations,
-          })),
+          to: parsedAddr.data.email,
+          orderId: resolvedOrder.orderId,
+          eventType: 'order_placed',
+          statusLabel: 'Order Placed',
+          total: resolvedOrder.total,
         }),
-      });
-      const rzpCreateData = await rzpCreateRes.json();
-      if (!rzpCreateRes.ok) {
-        throw new Error(rzpCreateData.error || 'Could not initialize Razorpay order.');
-      }
+      }).catch(() => null);
 
-      const rzpInstance = new window.Razorpay({
-        key: rzpCreateData.keyId,
-        amount: rzpCreateData.amountPaise,
-        currency: rzpCreateData.currency,
-        name: settings.storeName || 'NEXA Store',
-        description: `Order ${orderId}`,
-        order_id: rzpCreateData.razorpayOrderId,
-        prefill: {
-          name: parsedAddr.data.fullName,
-          email: parsedAddr.data.email,
-          contact: parsedAddr.data.phone,
-        },
-        theme: { color: '#2563EB' },
-        handler: async (response: {
-          razorpay_order_id: string;
-          razorpay_payment_id: string;
-          razorpay_signature: string;
-        }) => {
-          try {
-            const verifyRes = await fetch('/api/payments/razorpay/verify', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(await getAuthHeader()),
-              },
-              body: JSON.stringify({
-                orderId,
-                ...response,
-                expectedTotal: total,
-              }),
-            });
-            const verifyData = await verifyRes.json();
-            if (!verifyRes.ok || !verifyData.verified) {
-              throw new Error(verifyData.error || 'Payment verification failed.');
-            }
-
-            await placeVerifiedOrderInFirestore({
-              orderId,
-              userId: user.uid,
-              customerDetails: parsedAddr.data,
-              itemsSnapshot,
-              subtotal,
-              shipping,
-              tax,
-              total,
-              paymentMethod: 'razorpay',
-              paymentStatus: 'pending_verification',
-              razorpayOrderId: verifyData.razorpayOrderId,
-              razorpayPaymentId: verifyData.razorpayPaymentId,
-              serverVerificationToken: verifyData.serverVerificationToken,
-              estimatedDelivery: settings.shippingSettings.estimatedDeliveryText || undefined,
-            });
-
-            void fetch('/api/notifications/order-event', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(await getAuthHeader()),
-              },
-              body: JSON.stringify({
-                to: parsedAddr.data.email,
-                orderId,
-                eventType: 'payment_confirmed',
-                statusLabel: 'Order Placed',
-                total,
-              }),
-            });
-
-            await clearCart();
-            await refreshCatalog();
-            notify('success', `Payment verified and order ${orderId} created.`);
-            navigate(`/order-confirmation/${orderId}`, { replace: true });
-          } catch (err) {
-            setFieldError(err instanceof Error ? err.message : 'Payment verification failed.');
-            setSubmitting(false);
-          }
-        },
-        modal: {
-          ondismiss: () => {
-            setSubmitting(false);
-          },
-        },
-      });
-      rzpInstance.open();
+      await clearCart();
+      await refreshCatalog();
+      notify('success', `Order ${resolvedOrder.orderId} placed successfully.`);
+      navigate(`/order-confirmation/${resolvedOrder.orderId}`, { replace: true });
     } catch (err) {
       setFieldError(err instanceof Error ? err.message : 'Unable to place order.');
       setSubmitting(false);
     }
   };
+
+  const noPaymentMethodsAvailable = !settings.shippingSettings.codEnabled && !onlineQrConfigured;
 
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
@@ -662,43 +572,150 @@ export function CheckoutPage() {
             <h2 className="font-display text-base font-semibold text-zinc-900">Payment Method</h2>
 
             <div className="space-y-3">
-              {/* Razorpay */}
-              <label
-                className={`flex items-start gap-3 p-4 rounded-lg border transition-colors ${
-                  !serverConfig.razorpayConfigured
-                    ? 'border-zinc-200 bg-zinc-50 opacity-75 cursor-not-allowed'
-                    : paymentMethod === 'razorpay'
-                      ? 'border-blue-600 bg-blue-50/30 cursor-pointer'
-                      : 'border-zinc-200 hover:border-zinc-300 cursor-pointer'
+              {/* Admin-Configured Online Payment (UPI / Paytm / QR Code) */}
+              <div
+                className={`rounded-lg border transition-colors ${
+                  !onlineQrConfigured
+                    ? 'border-zinc-200 bg-zinc-50 opacity-75'
+                    : paymentMethod === 'upi_qr'
+                      ? 'border-blue-600 bg-blue-50/30'
+                      : 'border-zinc-200 hover:border-zinc-300'
                 }`}
               >
-                <input
-                  type="radio"
-                  name="paymentMethod"
-                  value="razorpay"
-                  disabled={!serverConfig.razorpayConfigured}
-                  checked={paymentMethod === 'razorpay'}
-                  onChange={() => setPaymentMethod('razorpay')}
-                  className="mt-1 text-blue-600"
-                />
-                <div className="flex-1">
-                  <div className="flex items-center gap-2">
-                    <CreditCard className="w-4 h-4 text-zinc-700" />
-                    <span className="text-sm font-medium text-zinc-900">
-                      Razorpay Online Payment (UPI, Cards, NetBanking)
-                    </span>
+                <label
+                  className={`flex items-start gap-3 p-4 ${
+                    !onlineQrConfigured ? 'cursor-not-allowed' : 'cursor-pointer'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="paymentMethod"
+                    value="upi_qr"
+                    disabled={!onlineQrConfigured}
+                    checked={paymentMethod === 'upi_qr'}
+                    onChange={() => setPaymentMethod('upi_qr')}
+                    className="mt-1 text-blue-600"
+                  />
+                  <div className="flex-1">
+                    <div className="flex items-center gap-2">
+                      <QrCode className="w-4 h-4 text-zinc-700" />
+                      <span className="text-sm font-medium text-zinc-900">{onlineMethodLabel}</span>
+                    </div>
+                    {!onlineQrConfigured ? (
+                      <p className="mt-1 text-xs text-zinc-500">
+                        Online QR / UPI payment has not been configured by the store owner yet.
+                      </p>
+                    ) : (
+                      <p className="mt-1 text-xs text-zinc-500">
+                        Scan the store QR code or pay directly via Paytm, Google Pay, PhonePe, or any UPI app.
+                      </p>
+                    )}
                   </div>
-                  {!serverConfig.razorpayConfigured ? (
-                    <p className="mt-1 text-xs text-amber-700">
-                      Online payment is temporarily unavailable: Razorpay server credentials and webhook secret have not been configured yet.
-                    </p>
-                  ) : (
-                    <p className="mt-1 text-xs text-zinc-500">
-                      Server-created payment order with cryptographic signature verification.
-                    </p>
-                  )}
-                </div>
-              </label>
+                </label>
+
+                {onlineQrConfigured && paymentMethod === 'upi_qr' && (
+                  <div className="px-4 pb-4 pt-2 border-t border-blue-200/70 space-y-4">
+                    <div className="bg-white border border-zinc-200 rounded-lg p-4 flex flex-col sm:flex-row gap-4 items-center sm:items-start">
+                      {qrImageUrl && !qrImgError && (
+                        <div className="w-44 h-44 rounded-lg border border-zinc-200 bg-white p-2 shrink-0 flex items-center justify-center overflow-hidden">
+                          <img
+                            src={qrImageUrl}
+                            alt={`${onlineMethodLabel} QR Code`}
+                            referrerPolicy="no-referrer"
+                            onError={() => setQrImgError(true)}
+                            className="w-full h-full object-contain"
+                          />
+                        </div>
+                      )}
+
+                      <div className="flex-1 min-w-0 space-y-2.5 text-center sm:text-left w-full">
+                        {onlineSettings?.accountName && (
+                          <div>
+                            <p className="text-[11px] uppercase tracking-wider text-zinc-500">
+                              Payee Name
+                            </p>
+                            <p className="text-sm font-semibold text-zinc-900">
+                              {onlineSettings.accountName}
+                            </p>
+                          </div>
+                        )}
+
+                        {upiId && (
+                          <div>
+                            <p className="text-[11px] uppercase tracking-wider text-zinc-500">
+                              UPI ID / Handle
+                            </p>
+                            <div className="mt-1 flex items-center justify-center sm:justify-start gap-2">
+                              <code className="px-2.5 py-1 text-xs font-mono bg-zinc-100 border border-zinc-200 rounded text-zinc-900 break-all">
+                                {upiId}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyUpi()}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium border border-zinc-200 rounded bg-white text-zinc-700 hover:bg-zinc-50"
+                              >
+                                {copiedUpi ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                                <span>{copiedUpi ? 'Copied' : 'Copy'}</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        <p className="text-xs text-zinc-600">
+                          Amount to pay:{' '}
+                          <span className="font-semibold text-zinc-900 tabular-nums">
+                            {formatCurrencyINR(estimate.total)}
+                          </span>
+                        </p>
+
+                        {upiDeepLink && (
+                          <div className="pt-1">
+                            <a
+                              href={upiDeepLink}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 transition-colors"
+                            >
+                              <Smartphone className="w-3.5 h-3.5" />
+                              <span>Open UPI App to Pay</span>
+                            </a>
+                          </div>
+                        )}
+
+                        {onlineSettings?.instructions && (
+                          <p className="text-xs text-zinc-500 leading-relaxed pt-1">
+                            {onlineSettings.instructions}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="chk-payment-ref"
+                        className="block text-xs font-medium text-zinc-800 mb-1"
+                      >
+                        UTR / Transaction Reference Number *
+                      </label>
+                      <input
+                        id="chk-payment-ref"
+                        type="text"
+                        value={paymentReference}
+                        onChange={(e) => setPaymentReference(e.target.value)}
+                        placeholder="e.g. 412345678901 or Paytm Ref ID"
+                        maxLength={128}
+                        required={paymentMethod === 'upi_qr'}
+                        className="w-full px-3.5 py-2.5 text-sm bg-white border border-zinc-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                      <p className="mt-1 text-[11px] text-zinc-500">
+                        Complete your transfer first, then enter the reference ID so the store can verify and confirm your order.
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {/* Cash on Delivery */}
               <label
@@ -725,7 +742,7 @@ export function CheckoutPage() {
                     <span className="text-sm font-medium text-zinc-900">Cash on Delivery (COD)</span>
                   </div>
                   <p className="mt-1 text-xs text-zinc-500">
-                    Pay in cash or UPI upon delivery. Totals are verified server-side before order confirmation.
+                    Pay in cash or UPI upon delivery. Totals and stock are verified before confirmation.
                   </p>
                 </div>
               </label>
@@ -780,19 +797,19 @@ export function CheckoutPage() {
 
           <button
             type="submit"
-            disabled={submitting || (!settings.shippingSettings.codEnabled && !serverConfig.razorpayConfigured)}
+            disabled={submitting || noPaymentMethodsAvailable}
             className="w-full py-3 px-5 text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-60"
           >
             {submitting
               ? 'Verifying & Placing Order...'
-              : paymentMethod === 'razorpay'
-                ? `Pay ${formatCurrencyINR(estimate.total)} with Razorpay`
+              : paymentMethod === 'upi_qr'
+                ? `Submit Order (${formatCurrencyINR(estimate.total)})`
                 : `Place Order (${formatCurrencyINR(estimate.total)} COD)`}
           </button>
 
           <div className="flex items-center gap-2 text-xs text-zinc-500">
             <CheckCircle2 className="w-4 h-4 text-zinc-600 shrink-0" />
-            <span>Prices, stock, shipping, and tax are recalculated on our server before submission.</span>
+            <span>Prices, stock, shipping, and tax are recalculated from live catalog records before submission.</span>
           </div>
         </aside>
       </form>

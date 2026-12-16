@@ -53,7 +53,7 @@ export const categorySchema = z.object({
   name: z.string().trim().min(2, 'Category name must be at least 2 characters').max(80),
   slug: z.string().trim().min(2).max(100).regex(SLUG_PATTERN, 'Slug may contain only lowercase letters, numbers, and hyphens'),
   description: z.string().trim().max(500).optional(),
-  image: z.string().trim().max(1000).optional(),
+  image: z.string().trim().max(250000).optional(),
   isActive: z.boolean(),
   sortOrder: z.number().min(0).max(10000).optional(),
 });
@@ -66,7 +66,7 @@ export const productSchema = z.object({
   originalPrice: z.number().min(0).max(10000000).optional(),
   categoryId: z.string().trim().min(1, 'Category is required').max(128).regex(ID_PATTERN),
   categoryName: z.string().trim().max(80).optional(),
-  images: z.array(z.string().trim().max(1000)).max(8),
+  images: z.array(z.string().trim().max(250000)).max(8),
   stock: z.number().int().min(0, 'Stock cannot be negative').max(1000000),
   variations: z
     .array(

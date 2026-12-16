@@ -2,7 +2,7 @@
   "entities": {
     "AdminUser": {
       "title": "AdminUser",
-      "description": "Trusted administrator role record verified via owner bootstrap or existing owner.",
+      "description": "Trusted administrator role record verified via designated store owner or existing admin.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -79,7 +79,7 @@
         "name": { "type": "string", "minLength": 2, "maxLength": 80 },
         "slug": { "type": "string", "minLength": 2, "maxLength": 100, "pattern": "^[a-z0-9\\-]+$" },
         "description": { "type": "string", "maxLength": 500 },
-        "image": { "type": "string", "maxLength": 1000 },
+        "image": { "type": "string", "maxLength": 250000 },
         "isActive": { "type": "boolean" },
         "sortOrder": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -136,11 +136,11 @@
         "shipping": { "type": "number" },
         "tax": { "type": "number" },
         "total": { "type": "number" },
-        "paymentMethod": { "type": "string", "enum": ["cod", "razorpay"] },
+        "paymentMethod": { "type": "string", "enum": ["cod", "upi_qr"] },
         "paymentStatus": { "type": "string", "enum": ["cod_pending", "pending_verification", "paid", "failed", "refund_initiated", "refunded"] },
         "orderStatus": { "type": "string", "enum": ["Order Placed", "Confirmed", "Processing", "Shipped", "Out for Delivery", "Delivered", "Cancelled", "Refund Initiated", "Refunded"] },
-        "razorpayOrderId": { "type": "string", "maxLength": 128 },
-        "razorpayPaymentId": { "type": "string", "maxLength": 128 },
+        "paymentMethodLabel": { "type": "string", "maxLength": 80 },
+        "paymentReference": { "type": "string", "maxLength": 128 },
         "serverVerificationToken": { "type": "string", "maxLength": 256 },
         "estimatedDelivery": { "type": "string", "maxLength": 120 },
         "internalNotes": { "type": "string", "maxLength": 2000 },
@@ -154,13 +154,14 @@
     },
     "StoreSettings": {
       "title": "StoreSettings",
-      "description": "Public store configuration, banners, shipping rules, and editable policies.",
+      "description": "Public store configuration, banners, shipping rules, online QR/UPI settings, and editable policies.",
       "type": "object",
       "properties": {
         "storeName": { "type": "string", "minLength": 2, "maxLength": 80 },
         "supportEmail": { "type": "string", "format": "email", "maxLength": 200 },
         "supportPhone": { "type": "string", "maxLength": 30 },
         "shippingSettings": { "type": "object" },
+        "onlinePaymentSettings": { "type": "object" },
         "homepageSettings": { "type": "object" },
         "policies": { "type": "object" },
         "socialLinks": { "type": "object" },

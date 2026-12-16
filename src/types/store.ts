@@ -9,7 +9,7 @@ export type OrderStatus =
   | 'Refund Initiated'
   | 'Refunded';
 
-export type PaymentMethod = 'cod' | 'razorpay';
+export type PaymentMethod = 'cod' | 'upi_qr';
 
 export type PaymentStatus =
   | 'cod_pending'
@@ -117,11 +117,11 @@ export interface Order {
   shipping: number;
   tax: number;
   total: number;
-  paymentMethod: PaymentMethod;
+  paymentMethod: PaymentMethod | string;
   paymentStatus: PaymentStatus;
   orderStatus: OrderStatus;
-  razorpayOrderId?: string;
-  razorpayPaymentId?: string;
+  paymentMethodLabel?: string;
+  paymentReference?: string;
   serverVerificationToken?: string;
   estimatedDelivery?: string;
   internalNotes?: string;
@@ -138,6 +138,15 @@ export interface ShippingSettings {
   taxRatePercent: number;
   estimatedDeliveryText: string;
   codEnabled: boolean;
+}
+
+export interface OnlinePaymentSettings {
+  enabled: boolean;
+  methodLabel: string;
+  upiId: string;
+  accountName: string;
+  qrCodeImage: string;
+  instructions: string;
 }
 
 export interface HomepageSettings {
@@ -176,6 +185,7 @@ export interface StoreSettings {
   supportEmail?: string;
   supportPhone?: string;
   shippingSettings: ShippingSettings;
+  onlinePaymentSettings: OnlinePaymentSettings;
   homepageSettings: HomepageSettings;
   policies: StorePolicies;
   socialLinks?: SocialLinks;

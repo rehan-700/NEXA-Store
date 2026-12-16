@@ -20,8 +20,13 @@ export function AdminOverview({
   onReloadAdminData,
   onOpenOrder,
 }: AdminOverviewProps) {
-  const { serverConfig, refreshCatalog, notify } = useStore();
+  const { settings, serverConfig, refreshCatalog, notify } = useStore();
   const [seeding, setSeeding] = useState(false);
+
+  const onlinePay = settings.onlinePaymentSettings;
+  const onlineQrReady = Boolean(
+    onlinePay?.enabled && (onlinePay.qrCodeImage?.trim() || onlinePay.upiId?.trim()),
+  );
 
   const pendingOrders = orders.filter((o) =>
     ['Order Placed', 'Confirmed', 'Processing', 'Shipped', 'Out for Delivery'].includes(o.orderStatus),
@@ -92,34 +97,32 @@ export function AdminOverview({
         </div>
       )}
 
-      {/* Integration Readiness Checklist */}
+      {/* Payment & Store Readiness Checklist */}
       <div className="bg-white border border-zinc-200 rounded-xl p-6 space-y-4">
         <h2 className="font-display text-base font-semibold text-zinc-900">
-          Server Integrations Configuration
+          Store Payment &amp; Notification Status
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
           <div className="p-4 rounded-lg bg-zinc-50 border border-zinc-200 space-y-1">
-            <p className="font-semibold text-zinc-900">Razorpay Online Payments</p>
-            <p className={serverConfig.razorpayConfigured ? 'text-emerald-700 font-medium' : 'text-amber-700'}>
-              {serverConfig.razorpayConfigured
-                ? 'Configured & Active'
-                : 'Not configured (set RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET)'}
+            <p className="font-semibold text-zinc-900">Online Payment (UPI / QR Code)</p>
+            <p className={onlineQrReady ? 'text-emerald-700 font-medium' : 'text-amber-700'}>
+              {onlineQrReady
+                ? `Active (${onlinePay.methodLabel || 'UPI / QR'})`
+                : 'Not configured yet (add your UPI ID or QR Code in Store Settings)'}
+            </p>
+          </div>
+          <div className="p-4 rounded-lg bg-zinc-50 border border-zinc-200 space-y-1">
+            <p className="font-semibold text-zinc-900">Cash on Delivery (COD)</p>
+            <p className={settings.shippingSettings.codEnabled ? 'text-emerald-700 font-medium' : 'text-zinc-600'}>
+              {settings.shippingSettings.codEnabled ? 'Enabled at Checkout' : 'Disabled'}
             </p>
           </div>
           <div className="p-4 rounded-lg bg-zinc-50 border border-zinc-200 space-y-1">
             <p className="font-semibold text-zinc-900">Order Email Notifications</p>
-            <p className={serverConfig.emailConfigured ? 'text-emerald-700 font-medium' : 'text-amber-700'}>
+            <p className={serverConfig.emailConfigured ? 'text-emerald-700 font-medium' : 'text-zinc-600'}>
               {serverConfig.emailConfigured
                 ? 'Configured (SMTP active)'
-                : 'Not configured (set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, EMAIL_FROM)'}
-            </p>
-          </div>
-          <div className="p-4 rounded-lg bg-zinc-50 border border-zinc-200 space-y-1">
-            <p className="font-semibold text-zinc-900">Owner Bootstrap Secret</p>
-            <p className="text-zinc-700">
-              {serverConfig.bootstrapSecretConfigured
-                ? 'ADMIN_BOOTSTRAP_SECRET enforced'
-                : 'Email-verified owner claim active'}
+                : 'Optional (add SMTP_* environment vars for email alerts)'}
             </p>
           </div>
         </div>

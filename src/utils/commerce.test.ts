@@ -71,10 +71,13 @@ test('evaluatePasswordStrength scores weak and strong passwords properly', () =>
   assert.equal(strong.checks.hasSpecial, true);
 });
 
-test('sanitizeImageUrl blocks javascript: and data: URIs while permitting local assets and https', () => {
+test('sanitizeImageUrl blocks javascript: and non-raster data: URIs while permitting raster data URLs, local assets, and https', () => {
   assert.equal(sanitizeImageUrl('javascript:alert(1)'), '');
   assert.equal(sanitizeImageUrl('data:text/html,<script>'), '');
+  assert.equal(sanitizeImageUrl('data:image/svg+xml;base64,PHN2Zz4='), '');
+  assert.equal(sanitizeImageUrl('data:image/webp;base64,UklGRh4='), 'data:image/webp;base64,UklGRh4=');
   assert.equal(sanitizeImageUrl('/src/assets/images/hero.jpg'), '/src/assets/images/hero.jpg');
+  assert.equal(sanitizeImageUrl('/assets/store/qr.png'), '/assets/store/qr.png');
   assert.equal(sanitizeImageUrl('https://firebasestorage.googleapis.com/item.jpg'), 'https://firebasestorage.googleapis.com/item.jpg');
 });
 

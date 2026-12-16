@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -17,6 +18,7 @@ import {
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { auth, db, handleFirestoreError, OperationType, storage } from './firebase';
 import { DEFAULT_STORE_SETTINGS, SAMPLE_SEED_CATEGORIES, SAMPLE_SEED_PRODUCTS } from './storeDefaults';
+import { calculateOrderTotals, roundCurrency } from '../utils/commerce';
 import type {
   AdminAuditLog,
   AdminInvite,
@@ -43,8 +45,40 @@ export async function getAuthHeader(): Promise<Record<string, string>> {
   return { Authorization: `Bearer ${token}` };
 }
 
-// Compress and resize image before Firebase Storage upload for performance
-export async function compressImageFile(file: File, maxDimension = 1400, quality = 0.84): Promise<Blob> {
+export async function safeFetchJson<T>(url: string, init?: RequestInit): Promise<T | null> {
+  let res: Response;
+  try {
+    res = await fetch(url, init);
+  } catch {
+    return null;
+  }
+
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (!contentType.includes('application/json')) {
+    // Static hosts (e.g., Netlify) return HTML fallback pages for /api/* routes
+    return null;
+  }
+
+  let data: unknown;
+  try {
+    data = await res.json();
+  } catch {
+    return null;
+  }
+
+  if (!res.ok) {
+    const errMsg =
+      data && typeof data === 'object' && 'error' in data && typeof (data as { error?: unknown }).error === 'string'
+        ? (data as { error: string }).error
+        : `Request failed (${res.status})`;
+    throw new Error(errMsg);
+  }
+
+  return data as T;
+}
+
+// Compress and resize image before Firebase Storage upload or compact inline fallback
+export async function compressImageFile(file: File, maxDimension = 1200, quality = 0.82): Promise<Blob> {
   if (!file.type.startsWith('image/')) {
     throw new Error('Only image files are permitted.');
   }
@@ -96,6 +130,34 @@ export async function compressImageFile(file: File, maxDimension = 1400, quality
   });
 }
 
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Failed to encode image.'));
+    };
+    reader.onerror = () => reject(new Error('Failed to read compressed image.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function compressToCompactDataUrl(file: File): Promise<string> {
+  const attempts: [number, number][] = [
+    [760, 0.72],
+    [540, 0.6],
+    [400, 0.48],
+  ];
+  for (const [dim, q] of attempts) {
+    const blob = await compressImageFile(file, dim, q);
+    const dataUrl = await blobToDataUrl(blob);
+    if (dataUrl.length <= 120000) {
+      return dataUrl;
+    }
+  }
+  throw new Error('Image is still too large after compression. Choose a smaller image file.');
+}
+
 export async function uploadStoreImage(
   folder: 'products' | 'categories' | 'store',
   entityId: string,
@@ -113,8 +175,22 @@ export async function uploadStoreImage(
   const fileName = `${safeBase || 'asset'}-${Date.now()}.webp`;
   const storagePath = folder === 'store' ? `store/${fileName}` : `${folder}/${entityId}/${fileName}`;
   const storageRef = ref(storage, storagePath);
-  await uploadBytes(storageRef, compressed, { contentType: 'image/webp' });
-  return getDownloadURL(storageRef);
+
+  try {
+    // Attempt Firebase Storage with a 4.5s timeout so unconfigured/CORS Storage fails fast to compact WebP fallback
+    const url = await Promise.race<string>([
+      (async () => {
+        await uploadBytes(storageRef, compressed, { contentType: 'image/webp' });
+        return getDownloadURL(storageRef);
+      })(),
+      new Promise<string>((_resolve, reject) =>
+        setTimeout(() => reject(new Error('Storage upload timed out')), 4500),
+      ),
+    ]);
+    return url;
+  } catch {
+    return compressToCompactDataUrl(file);
+  }
 }
 
 // =========================================================================
@@ -135,6 +211,10 @@ export async function fetchStoreSettings(): Promise<StoreSettings> {
       shippingSettings: {
         ...DEFAULT_STORE_SETTINGS.shippingSettings,
         ...(data.shippingSettings || {}),
+      },
+      onlinePaymentSettings: {
+        ...DEFAULT_STORE_SETTINGS.onlinePaymentSettings,
+        ...(data.onlinePaymentSettings || {}),
       },
       homepageSettings: {
         ...DEFAULT_STORE_SETTINGS.homepageSettings,
@@ -362,6 +442,66 @@ export async function requestOrderCancellation(orderId: string, reason: string) 
   }
 }
 
+export async function computeAuthoritativeOrderFromFirestore(
+  items: { productId: string; quantity: number; selectedVariations?: Record<string, string> }[],
+): Promise<{
+  orderId: string;
+  itemsSnapshot: OrderItemSnapshot[];
+  subtotal: number;
+  shipping: number;
+  tax: number;
+  total: number;
+}> {
+  const liveSettings = await fetchStoreSettings();
+  const itemsSnapshot: OrderItemSnapshot[] = [];
+
+  for (const item of items) {
+    const prodSnap = await getDoc(doc(db, 'products', item.productId));
+    if (!prodSnap.exists()) {
+      throw new Error(`Product ${item.productId} could not be found.`);
+    }
+    const prod = prodSnap.data() as Product;
+    if (prod.isActive !== true) {
+      throw new Error(`${prod.name || item.productId} is currently unavailable.`);
+    }
+    const availableStock = Number(prod.stock ?? 0);
+    if (availableStock < item.quantity) {
+      throw new Error(`Insufficient stock for ${prod.name || item.productId} (available: ${availableStock}).`);
+    }
+    const unitPrice = Number(prod.price);
+    if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
+      throw new Error(`Invalid price configuration for ${prod.name || item.productId}.`);
+    }
+    itemsSnapshot.push({
+      productId: item.productId,
+      name: prod.name,
+      slug: prod.slug || item.productId,
+      image: (prod.images && prod.images[0]) || '',
+      unitPrice: roundCurrency(unitPrice),
+      quantity: item.quantity,
+      lineTotal: roundCurrency(unitPrice * item.quantity),
+      ...(item.selectedVariations ? { selectedVariations: item.selectedVariations } : {}),
+    });
+  }
+
+  const totals = calculateOrderTotals(itemsSnapshot, liveSettings.shippingSettings);
+  const randBytes = new Uint8Array(3);
+  crypto.getRandomValues(randBytes);
+  const hexSuffix = Array.from(randBytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .toUpperCase();
+
+  return {
+    orderId: `NX-${Date.now()}-${hexSuffix}`,
+    itemsSnapshot,
+    subtotal: totals.subtotal,
+    shipping: totals.shipping,
+    tax: totals.tax,
+    total: totals.total,
+  };
+}
+
 // Atomic batch creation of Order + Product Stock Decrement + Cart Clear
 export async function placeVerifiedOrderInFirestore(params: {
   orderId: string;
@@ -374,8 +514,8 @@ export async function placeVerifiedOrderInFirestore(params: {
   total: number;
   paymentMethod: PaymentMethod;
   paymentStatus: Extract<PaymentStatus, 'cod_pending' | 'pending_verification'>;
-  razorpayOrderId?: string;
-  razorpayPaymentId?: string;
+  paymentMethodLabel?: string;
+  paymentReference?: string;
   serverVerificationToken?: string;
   estimatedDelivery?: string;
 }) {
@@ -407,8 +547,8 @@ export async function placeVerifiedOrderInFirestore(params: {
     paymentMethod: params.paymentMethod,
     paymentStatus: params.paymentStatus,
     orderStatus: 'Order Placed' as OrderStatus,
-    ...(params.razorpayOrderId ? { razorpayOrderId: params.razorpayOrderId } : {}),
-    ...(params.razorpayPaymentId ? { razorpayPaymentId: params.razorpayPaymentId } : {}),
+    ...(params.paymentMethodLabel ? { paymentMethodLabel: params.paymentMethodLabel.slice(0, 80) } : {}),
+    ...(params.paymentReference ? { paymentReference: params.paymentReference.slice(0, 128) } : {}),
     ...(params.serverVerificationToken ? { serverVerificationToken: params.serverVerificationToken } : {}),
     ...(params.estimatedDelivery ? { estimatedDelivery: params.estimatedDelivery } : {}),
     statusHistory: [
@@ -417,7 +557,7 @@ export async function placeVerifiedOrderInFirestore(params: {
         note:
           params.paymentMethod === 'cod'
             ? 'Order submitted with Cash on Delivery'
-            : 'Order submitted with verified Razorpay payment reference',
+            : `Online payment submitted (${params.paymentMethodLabel || 'UPI / QR'}${params.paymentReference ? ` · Ref: ${params.paymentReference}` : ''})`,
         updatedBy: params.userId,
         timestamp: new Date().toISOString(),
       },
@@ -656,7 +796,9 @@ export async function saveAdminProduct(
         slug: product.slug,
         description: product.description,
         price: product.price,
-        ...(product.originalPrice !== undefined ? { originalPrice: product.originalPrice } : {}),
+        ...(product.originalPrice !== undefined
+          ? { originalPrice: product.originalPrice }
+          : { originalPrice: deleteField() }),
         categoryId: product.categoryId,
         categoryName: product.categoryName || '',
         images: product.images,
@@ -792,15 +934,29 @@ export async function grantAdminAccessByEmail(
       await setDoc(inviteRef, payload);
     }
 
-    // If the user has already claimed an admins/{uid} doc, update their role immediately too
-    const existingAdminsSnap = await getDocs(
-      query(collection(db, 'admins'), where('email', '==', normalizedEmail), limit(5)),
+    // If the user already signed in as a customer (`users/{uid}` exists), promote their `admins/{uid}` doc right away!
+    const existingUsersSnap = await getDocs(
+      query(collection(db, 'users'), where('email', '==', normalizedEmail), limit(5)),
     );
-    for (const adminDocSnap of existingAdminsSnap.docs) {
-      const data = adminDocSnap.data() as AdminUser;
-      if (data.role !== role) {
-        await updateDoc(doc(db, 'admins', data.uid), {
+    for (const userDocSnap of existingUsersSnap.docs) {
+      const cust = userDocSnap.data() as UserProfile;
+      const adminRef = doc(db, 'admins', cust.uid);
+      const adminSnap = await getDoc(adminRef);
+      if (adminSnap.exists()) {
+        const currentAdmin = adminSnap.data() as AdminUser;
+        if (currentAdmin.role !== role) {
+          await updateDoc(adminRef, {
+            role,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } else {
+        await setDoc(adminRef, {
+          uid: cust.uid,
+          email: normalizedEmail,
+          fullName: (cust.fullName || 'Store Admin').trim().slice(0, 120),
           role,
+          createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       }
@@ -813,6 +969,63 @@ export async function grantAdminAccessByEmail(
       role,
       addedByUid,
       addedByEmail: addedByEmail.trim().toLowerCase(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function promoteCustomerToAdmin(
+  customer: UserProfile,
+  role: 'owner' | 'admin',
+  addedByUid: string,
+  addedByEmail: string,
+): Promise<AdminUser> {
+  const normalizedEmail = customer.email.trim().toLowerCase();
+  const path = `admins/${customer.uid}`;
+  try {
+    const inviteId = await hashEmailToInviteId(normalizedEmail);
+    const inviteRef = doc(db, 'adminInvites', inviteId);
+    const inviteSnap = await getDoc(inviteRef);
+    const invitePayload = {
+      inviteId,
+      email: normalizedEmail,
+      role,
+      addedByUid,
+      addedByEmail: addedByEmail.trim().toLowerCase(),
+      updatedAt: serverTimestamp(),
+      ...(inviteSnap.exists() ? {} : { createdAt: serverTimestamp() }),
+    };
+    if (inviteSnap.exists()) {
+      await updateDoc(inviteRef, invitePayload);
+    } else {
+      await setDoc(inviteRef, invitePayload);
+    }
+
+    const adminRef = doc(db, 'admins', customer.uid);
+    const adminSnap = await getDoc(adminRef);
+    if (adminSnap.exists()) {
+      await updateDoc(adminRef, {
+        role,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(adminRef, {
+        uid: customer.uid,
+        email: normalizedEmail,
+        fullName: (customer.fullName || 'Store Admin').trim().slice(0, 120),
+        role,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await recordAdminAuditLog('PROMOTE_CUSTOMER_TO_ADMIN', normalizedEmail, `UID: ${customer.uid}, Role: ${role}`);
+    return {
+      uid: customer.uid,
+      email: normalizedEmail,
+      fullName: customer.fullName,
+      role,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);

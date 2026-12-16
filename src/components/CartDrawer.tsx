@@ -100,6 +100,9 @@ export function CartDrawer() {
                           src={safeImg}
                           alt={item.name}
                           referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                          }}
                           className="w-full h-full object-cover"
                         />
                       ) : (

@@ -165,8 +165,17 @@ export function OrderTrackingPage() {
                   <p className="text-xs text-zinc-500">Order ID</p>
                   <h2 className="font-mono text-lg font-semibold text-zinc-900">{order.orderId}</h2>
                   <p className="text-xs text-zinc-500 mt-1">
-                    Placed {getMillis(order.createdAt) ? new Date(getMillis(order.createdAt)).toLocaleDateString('en-IN') : ''} · Payment:{' '}
-                    <span className="capitalize">{order.paymentStatus.replace(/_/g, ' ')}</span>
+                    Placed {getMillis(order.createdAt) ? new Date(getMillis(order.createdAt)).toLocaleDateString('en-IN') : ''} ·{' '}
+                    {order.paymentMethod === 'cod'
+                      ? 'Cash on Delivery'
+                      : order.paymentMethodLabel || 'Online Payment (UPI / QR)'}{' '}
+                    (<span className="capitalize">{order.paymentStatus.replace(/_/g, ' ')}</span>)
+                    {order.paymentReference ? (
+                      <>
+                        {' '}
+                        · Ref <span className="font-mono text-zinc-700">{order.paymentReference}</span>
+                      </>
+                    ) : null}
                   </p>
                 </div>
                 <div className="text-left sm:text-right">
@@ -238,7 +247,15 @@ export function OrderTrackingPage() {
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="w-10 h-10 rounded-md bg-zinc-100 overflow-hidden shrink-0 flex items-center justify-center">
                           {item.image ? (
-                            <img src={item.image} alt={item.name} className="w-full h-full object-cover" />
+                            <img
+                              src={item.image}
+                              alt={item.name}
+                              referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                e.currentTarget.style.display = 'none';
+                              }}
+                              className="w-full h-full object-cover"
+                            />
                           ) : (
                             <Package className="w-4 h-4 text-zinc-400" />
                           )}
