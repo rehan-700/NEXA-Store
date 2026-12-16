@@ -36,7 +36,14 @@ service cloud.firestore {
     }
 
     function isVerifiedStoreOwner() {
-      return isVerifiedUser() && request.auth.token.email == 'khanrehanmd.123@gmail.com';
+      return isVerifiedUser() && (
+        request.auth.token.email.lower() == 'khanrehanmd.123@gmail.com' ||
+        request.auth.token.email.lower() == 'khanrehanmd.780@gmail.com'
+      );
+    }
+
+    function inviteDocIdForCaller() {
+      return hashing.sha256(request.auth.token.email.lower().toUtf8()).toHexString().lower();
     }
 
     function isAdmin() {
@@ -64,6 +71,18 @@ service cloud.firestore {
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
         && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
         && data.role in ['owner', 'admin']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminInvite(data, inviteId) {
+      return data.keys().hasAll(['inviteId', 'email', 'role', 'addedByUid', 'addedByEmail', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['inviteId', 'email', 'role', 'addedByUid', 'addedByEmail', 'createdAt', 'updatedAt'])
+        && isValidId(data.inviteId) && data.inviteId == inviteId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.role in ['owner', 'admin']
+        && isValidId(data.addedByUid)
+        && data.addedByEmail is string && data.addedByEmail.size() >= 3 && data.addedByEmail.size() <= 200
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -248,6 +267,13 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isVerifiedStoreOwner() && isOwner(uid) && incoming().role == 'owner') ||
+          (
+            isVerifiedUser()
+            && isOwner(uid)
+            && exists(/databases/$(database)/documents/adminInvites/$(inviteDocIdForCaller()))
+            && incoming().email.lower() == request.auth.token.email.lower()
+            && incoming().role == get(/databases/$(database)/documents/adminInvites/$(inviteDocIdForCaller())).data.role
+          ) ||
           isSuperAdmin()
         );
       allow update: if isValidId(uid)
@@ -257,6 +283,28 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
       allow delete: if isValidId(uid) && isSuperAdmin() && uid != request.auth.uid;
+    }
+
+    match /adminInvites/{inviteId} {
+      allow get: if isValidId(inviteId) && (
+        isAdmin() ||
+        (isVerifiedUser() && inviteId == inviteDocIdForCaller())
+      );
+      allow list: if isAdmin();
+      allow create: if isValidId(inviteId)
+        && isSuperAdmin()
+        && isValidAdminInvite(incoming(), inviteId)
+        && incoming().addedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(inviteId)
+        && isSuperAdmin()
+        && isValidAdminInvite(incoming(), inviteId)
+        && incoming().inviteId == existing().inviteId
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(inviteId) && isSuperAdmin();
     }
 
     match /users/{uid} {

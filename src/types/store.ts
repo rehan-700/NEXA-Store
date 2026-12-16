@@ -203,6 +203,16 @@ export interface AdminUser {
   updatedAt?: unknown;
 }
 
+export interface AdminInvite {
+  inviteId: string;
+  email: string;
+  role: 'owner' | 'admin';
+  addedByUid: string;
+  addedByEmail: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface AdminAuditLog {
   logId: string;
   adminUid: string;

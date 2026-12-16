@@ -25,20 +25,25 @@ test('Firestore rules enforce Dirty Dozen security boundaries', () => {
   // 1. Users cannot assign admin roles via hasOnly
   assert.match(rulesText, /isValidUserProfile\(data, uid\)/);
   assert.match(rulesText, /hasOnly\(\['uid', 'fullName', 'email', 'phone'/);
-  // 2. Orders lock paymentStatus and orderStatus on customer create
+  // 2. Both designated owner emails and email-based adminInvites are guarded by email_verified
+  assert.match(rulesText, /khanrehanmd\.123@gmail\.com/);
+  assert.match(rulesText, /khanrehanmd\.780@gmail\.com/);
+  assert.match(rulesText, /match \/adminInvites\/\{inviteId\}[\s\S]*isSuperAdmin\(\)/);
+  // 3. Orders lock paymentStatus and orderStatus on customer create
   assert.match(rulesText, /incoming\(\)\.orderStatus == 'Order Placed'/);
   assert.match(rulesText, /incoming\(\)\.paymentStatus == 'cod_pending'/);
-  // 3. Orders forbid customer updates to orderStatus/paymentStatus/total
+  // 4. Orders forbid customer updates to orderStatus/paymentStatus/total
   assert.match(rulesText, /affectedKeys\(\)\.hasOnly\(\['cancellationRequested', 'cancellationReason', 'updatedAt'\]\)/);
-  // 4. Audit logs are immutable
+  // 5. Audit logs are immutable
   assert.match(rulesText, /match \/adminAuditLogs\/\{logId\}[\s\S]*allow update, delete: if false;/);
-  // 5. Unpublished products hidden from public
+  // 6. Unpublished products hidden from public
   assert.match(rulesText, /match \/products\/\{productId\}[\s\S]*existing\(\)\.isActive == true \|\| isAdmin\(\)/);
 });
 
 test('Storage rules enforce image contentType, 5MB cap, and admin/owner restrictions', () => {
   assert.match(storageRulesText, /request\.resource\.size <= 5 \* 1024 \* 1024/);
   assert.match(storageRulesText, /image\/\(jpeg\|jpg\|png\|webp\|avif\)/);
+  assert.match(storageRulesText, /khanrehanmd\.780@gmail\.com/);
   assert.match(storageRulesText, /match \/products\/\{productId\}\/\{fileName\}/);
   assert.match(storageRulesText, /match \/users\/\{userId\}\/\{allUserFiles=\*\*\}/);
 });

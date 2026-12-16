@@ -13,7 +13,10 @@ service firebase.storage {
     }
 
     function isVerifiedStoreOwner() {
-      return isSignedIn() && request.auth.token.email == 'khanrehanmd.123@gmail.com';
+      return isSignedIn() && (
+        request.auth.token.email.lower() == 'khanrehanmd.123@gmail.com' ||
+        request.auth.token.email.lower() == 'khanrehanmd.780@gmail.com'
+      );
     }
 
     function isValidImageUpload() {

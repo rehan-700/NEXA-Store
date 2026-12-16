@@ -14,6 +14,21 @@
       },
       "required": ["uid", "email", "fullName", "role", "createdAt", "updatedAt"]
     },
+    "AdminInvite": {
+      "title": "AdminInvite",
+      "description": "Email-based owner/admin access grant created by an existing store owner.",
+      "type": "object",
+      "properties": {
+        "inviteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["owner", "admin"] },
+        "addedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "addedByEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["inviteId", "email", "role", "addedByUid", "addedByEmail", "createdAt", "updatedAt"]
+    },
     "UserProfile": {
       "title": "UserProfile",
       "description": "Customer profile document containing personal contact fields isolated to the account owner and admins.",
@@ -200,6 +215,10 @@
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUser" },
       "description": "Admin role directory restricted to verified owner and existing admins."
+    },
+    "/adminInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/AdminInvite" },
+      "description": "Email-keyed admin/owner access grants managed by store owners."
     },
     "/users/{uid}": {
       "schema": { "$ref": "#/entities/UserProfile" },

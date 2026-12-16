@@ -19,6 +19,7 @@ import { auth, db, handleFirestoreError, OperationType, storage } from './fireba
 import { DEFAULT_STORE_SETTINGS, SAMPLE_SEED_CATEGORIES, SAMPLE_SEED_PRODUCTS } from './storeDefaults';
 import type {
   AdminAuditLog,
+  AdminInvite,
   AdminUser,
   CartItem,
   Category,
@@ -721,19 +722,176 @@ export async function saveAdminStoreSettings(settings: StoreSettings) {
   }
 }
 
-export async function claimOwnerAdminDoc(uid: string, email: string, fullName: string): Promise<AdminUser> {
+export async function hashEmailToInviteId(email: string): Promise<string> {
+  const normalized = email.trim().toLowerCase();
+  const encoded = new TextEncoder().encode(normalized);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', encoded);
+  return Array.from(new Uint8Array(hashBuffer))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export async function fetchMyAdminInvite(email: string): Promise<AdminInvite | null> {
+  if (!email.trim()) return null;
+  try {
+    const inviteId = await hashEmailToInviteId(email);
+    const snap = await getDoc(doc(db, 'adminInvites', inviteId));
+    return snap.exists() ? (snap.data() as AdminInvite) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchAllAdminUsers(): Promise<AdminUser[]> {
+  const path = 'admins';
+  try {
+    const q = query(collection(db, path), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as AdminUser);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchAllAdminInvites(): Promise<AdminInvite[]> {
+  const path = 'adminInvites';
+  try {
+    const q = query(collection(db, path), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as AdminInvite);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function grantAdminAccessByEmail(
+  email: string,
+  role: 'owner' | 'admin',
+  addedByUid: string,
+  addedByEmail: string,
+): Promise<AdminInvite> {
+  const normalizedEmail = email.trim().toLowerCase();
+  const inviteId = await hashEmailToInviteId(normalizedEmail);
+  const path = `adminInvites/${inviteId}`;
+  try {
+    const inviteRef = doc(db, 'adminInvites', inviteId);
+    const existingSnap = await getDoc(inviteRef);
+    const payload = {
+      inviteId,
+      email: normalizedEmail,
+      role,
+      addedByUid,
+      addedByEmail: addedByEmail.trim().toLowerCase(),
+      updatedAt: serverTimestamp(),
+      ...(existingSnap.exists() ? {} : { createdAt: serverTimestamp() }),
+    };
+
+    if (existingSnap.exists()) {
+      await updateDoc(inviteRef, payload);
+    } else {
+      await setDoc(inviteRef, payload);
+    }
+
+    // If the user has already claimed an admins/{uid} doc, update their role immediately too
+    const existingAdminsSnap = await getDocs(
+      query(collection(db, 'admins'), where('email', '==', normalizedEmail), limit(5)),
+    );
+    for (const adminDocSnap of existingAdminsSnap.docs) {
+      const data = adminDocSnap.data() as AdminUser;
+      if (data.role !== role) {
+        await updateDoc(doc(db, 'admins', data.uid), {
+          role,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    await recordAdminAuditLog('GRANT_ADMIN_ACCESS', normalizedEmail, `Role: ${role}`);
+    return {
+      inviteId,
+      email: normalizedEmail,
+      role,
+      addedByUid,
+      addedByEmail: addedByEmail.trim().toLowerCase(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function updateAdminUserRole(uid: string, role: 'owner' | 'admin', email?: string) {
   const path = `admins/${uid}`;
   try {
+    await updateDoc(doc(db, 'admins', uid), {
+      role,
+      updatedAt: serverTimestamp(),
+    });
+    if (email) {
+      const inviteId = await hashEmailToInviteId(email);
+      const inviteRef = doc(db, 'adminInvites', inviteId);
+      const inviteSnap = await getDoc(inviteRef);
+      if (inviteSnap.exists()) {
+        await updateDoc(inviteRef, { role, updatedAt: serverTimestamp() });
+      }
+    }
+    await recordAdminAuditLog('UPDATE_ADMIN_ROLE', email || uid, `Role: ${role}`);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function revokeAdminAccess(email: string, uid?: string) {
+  const normalizedEmail = email.trim().toLowerCase();
+  const inviteId = await hashEmailToInviteId(normalizedEmail);
+  const path = uid ? `admins/${uid}` : `adminInvites/${inviteId}`;
+  try {
+    const inviteRef = doc(db, 'adminInvites', inviteId);
+    const inviteSnap = await getDoc(inviteRef);
+    if (inviteSnap.exists()) {
+      await deleteDoc(inviteRef);
+    }
+    if (uid && uid !== auth.currentUser?.uid) {
+      await deleteDoc(doc(db, 'admins', uid));
+    }
+    await recordAdminAuditLog('REVOKE_ADMIN_ACCESS', normalizedEmail, uid || inviteId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function claimOwnerAdminDoc(
+  uid: string,
+  email: string,
+  fullName: string,
+  role: 'owner' | 'admin' = 'owner',
+): Promise<AdminUser> {
+  const path = `admins/${uid}`;
+  try {
+    const existingSnap = await getDoc(doc(db, 'admins', uid));
+    if (existingSnap.exists()) {
+      return existingSnap.data() as AdminUser;
+    }
     const adminDoc = {
       uid,
-      email,
-      fullName: fullName || 'Store Owner',
-      role: 'owner' as const,
+      email: email.trim().toLowerCase(),
+      fullName: fullName.trim().slice(0, 120) || 'Store Owner',
+      role,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
-    await setDoc(doc(db, 'admins', uid), adminDoc);
-    await recordAdminAuditLog('OWNER_BOOTSTRAP', uid, email);
+    try {
+      await setDoc(doc(db, 'admins', uid), adminDoc);
+    } catch (firstErr) {
+      const code = (firstErr as { code?: string })?.code || '';
+      if (code === 'permission-denied' && auth.currentUser) {
+        await auth.currentUser.getIdToken(true);
+        await new Promise((resolve) => setTimeout(resolve, 450));
+        await setDoc(doc(db, 'admins', uid), adminDoc);
+      } else {
+        throw firstErr;
+      }
+    }
+    await recordAdminAuditLog('OWNER_BOOTSTRAP', uid, `${email} (${role})`);
     return adminDoc;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);

@@ -6,6 +6,7 @@ import {
   MessageSquare,
   Package,
   Settings,
+  Shield,
   ShoppingCart,
   UserCheck,
   Users,
@@ -27,6 +28,7 @@ import { AdminOrders } from '../components/admin/AdminOrders';
 import { AdminOverview } from '../components/admin/AdminOverview';
 import { AdminProducts } from '../components/admin/AdminProducts';
 import { AdminProfileSection, AdminSettings } from '../components/admin/AdminSettingsAndProfile';
+import { AdminTeamAccess } from '../components/admin/AdminTeamAccess';
 import type {
   AdminAuditLog,
   Category,
@@ -43,6 +45,7 @@ type AdminTab =
   | 'orders'
   | 'customers'
   | 'inbox'
+  | 'team'
   | 'settings'
   | 'profile';
 
@@ -96,6 +99,7 @@ function AdminDashboardContent() {
     { id: 'orders', label: 'Orders', icon: ShoppingCart },
     { id: 'customers', label: 'Customers', icon: Users },
     { id: 'inbox', label: 'Inbox & Logs', icon: MessageSquare },
+    { id: 'team', label: 'Owners & Access', icon: Shield },
     { id: 'settings', label: 'Store Settings', icon: Settings },
     { id: 'profile', label: 'Admin Profile', icon: UserCheck },
   ];
@@ -190,6 +194,7 @@ function AdminDashboardContent() {
               onReload={loadAdminData}
             />
           )}
+          {tab === 'team' && <AdminTeamAccess />}
           {tab === 'settings' && <AdminSettings />}
           {tab === 'profile' && <AdminProfileSection />}
         </section>

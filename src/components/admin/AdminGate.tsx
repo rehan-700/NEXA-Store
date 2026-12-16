@@ -138,7 +138,8 @@ export function AdminGate({ children }: { children: React.ReactNode }) {
               <span>One-Time Store Owner Verification</span>
             </div>
             <p className="text-xs text-zinc-500 leading-relaxed">
-              If you are the designated store owner, complete server verification to initialize your owner record in Firestore.
+              Primary owners (<span className="font-medium text-zinc-700">khanrehanmd.123@gmail.com</span>,{' '}
+              <span className="font-medium text-zinc-700">khanrehanmd.780@gmail.com</span>) and emails invited by an existing owner are granted access automatically once verified. If your account was just granted access, verify below to refresh.
             </p>
             {serverConfig.bootstrapSecretConfigured && (
               <div>
@@ -162,7 +163,7 @@ export function AdminGate({ children }: { children: React.ReactNode }) {
               className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 disabled:opacity-60"
             >
               <ShieldCheck className="w-4 h-4" />
-              <span>{claiming ? 'Verifying...' : 'Verify Store Owner Access'}</span>
+              <span>{claiming ? 'Verifying...' : 'Verify & Activate Access'}</span>
             </button>
           </form>
 

@@ -15,14 +15,29 @@ import {
 } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../lib/firebase';
-import { upsertUserProfile } from '../lib/storeService';
+import {
+  claimOwnerAdminDoc,
+  fetchMyAdminInvite,
+  upsertUserProfile,
+} from '../lib/storeService';
 import type { AdminUser, UserProfile } from '../types/store';
+
+export const DESIGNATED_OWNER_EMAILS = [
+  'khanrehanmd.123@gmail.com',
+  'khanrehanmd.780@gmail.com',
+] as const;
+
+export function isDesignatedOwnerEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return DESIGNATED_OWNER_EMAILS.includes(email.trim().toLowerCase() as (typeof DESIGNATED_OWNER_EMAILS)[number]);
+}
 
 interface AuthContextValue {
   user: User | null;
   profile: UserProfile | null;
   adminRecord: AdminUser | null;
   isAdmin: boolean;
+  isOwner: boolean;
   authReady: boolean;
   signUpWithEmail: (fullName: string, email: string, password: string) => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
@@ -101,16 +116,51 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (firebaseUser.emailVerified) {
+        const normalizedEmail = (firebaseUser.email || '').trim().toLowerCase();
         try {
+          const tokenResult = await firebaseUser.getIdTokenResult();
+          if (!tokenResult.claims.email_verified) {
+            await firebaseUser.getIdToken(true);
+            await new Promise((resolve) => setTimeout(resolve, 350));
+          }
+
           const adminSnap = await getDoc(doc(db, 'admins', firebaseUser.uid));
           if (adminSnap.exists()) {
             setAdminRecord(adminSnap.data() as AdminUser);
+          } else if (isDesignatedOwnerEmail(normalizedEmail)) {
+            const claimed = await claimOwnerAdminDoc(
+              firebaseUser.uid,
+              normalizedEmail,
+              firebaseUser.displayName?.trim() || 'Store Owner',
+              'owner',
+            );
+            setAdminRecord(claimed);
+          } else {
+            const invite = await fetchMyAdminInvite(normalizedEmail);
+            if (invite) {
+              const claimed = await claimOwnerAdminDoc(
+                firebaseUser.uid,
+                normalizedEmail,
+                firebaseUser.displayName?.trim() || 'Store Admin',
+                invite.role,
+              );
+              setAdminRecord(claimed);
+            } else {
+              setAdminRecord(null);
+            }
+          }
+        } catch {
+          // Non-admin customers do not have an admins/{uid} doc; fallback for designated owners
+          if (isDesignatedOwnerEmail(normalizedEmail)) {
+            setAdminRecord({
+              uid: firebaseUser.uid,
+              email: normalizedEmail,
+              fullName: firebaseUser.displayName?.trim() || 'Store Owner',
+              role: 'owner',
+            });
           } else {
             setAdminRecord(null);
           }
-        } catch {
-          // Non-admin customers do not have an admins/{uid} doc; ignore denied read silently
-          setAdminRecord(null);
         }
       } else {
         setAdminRecord(null);
@@ -200,6 +250,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!current) return;
     await current.reload();
     await current.getIdToken(true);
+    await new Promise((resolve) => setTimeout(resolve, 350));
     setUser(auth.currentUser);
     setSessionTick((t) => t + 1);
     await loadUserRecords(current);
@@ -222,7 +273,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         profile,
         adminRecord,
-        isAdmin: Boolean(adminRecord && user?.emailVerified),
+        isAdmin: Boolean(user?.emailVerified && (adminRecord || isDesignatedOwnerEmail(user?.email))),
+        isOwner: Boolean(
+          user?.emailVerified &&
+            (adminRecord?.role === 'owner' || isDesignatedOwnerEmail(user?.email)),
+        ),
         authReady,
         signUpWithEmail,
         signInWithEmail,

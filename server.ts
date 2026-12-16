@@ -28,7 +28,12 @@ const adminApp = getApps().length
 const adminAuth = getAuth(adminApp);
 
 const DATABASE_ID = firebaseConfig.firestoreDatabaseId || '(default)';
-const OWNER_EMAIL = (process.env.OWNER_EMAIL || 'khanrehanmd.123@gmail.com').trim().toLowerCase();
+const OWNER_EMAILS = new Set(
+  (process.env.OWNER_EMAIL || 'khanrehanmd.123@gmail.com,khanrehanmd.780@gmail.com')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean),
+);
 const ORDER_SIGNING_KEY = process.env.ORDER_SIGNING_SECRET || crypto.randomBytes(32).toString('hex');
 
 const DEFAULT_SHIPPING_SETTINGS: ShippingSettings = {
@@ -158,7 +163,7 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
 
 async function isVerifiedAdminCaller(authUser: NonNullable<AuthenticatedRequest['authUser']>): Promise<boolean> {
   if (!authUser.emailVerified) return false;
-  if (authUser.email === OWNER_EMAIL) return true;
+  if (OWNER_EMAILS.has(authUser.email)) return true;
   try {
     const adminDoc = await fetchFirestoreDocument('admins', authUser.uid, authUser.idToken);
     return Boolean(adminDoc && (adminDoc.role === 'owner' || adminDoc.role === 'admin'));
@@ -549,8 +554,8 @@ async function createServer() {
       return;
     }
 
-    if (req.authUser.email !== OWNER_EMAIL) {
-      res.status(403).json({ error: 'Only the designated store owner email can complete initial admin setup.' });
+    if (!OWNER_EMAILS.has(req.authUser.email)) {
+      res.status(403).json({ error: 'Only a designated store owner email can complete initial admin setup.' });
       return;
     }
 
@@ -568,7 +573,7 @@ async function createServer() {
     res.json({
       authorized: true,
       role: 'owner',
-      ownerEmail: OWNER_EMAIL,
+      ownerEmail: req.authUser.email,
       secretEnforced: Boolean(expectedSecret),
     });
   });
