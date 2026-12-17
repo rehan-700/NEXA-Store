@@ -1,4 +1,5 @@
 import React from 'react';
+import { getSafeErrorMessage } from '../utils/security';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -15,18 +16,10 @@ export class ErrorBoundary extends React.Component<
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    let display = error.message || 'An unexpected error occurred.';
-    try {
-      const parsed = JSON.parse(display) as { error?: string; operationType?: string };
-      if (parsed && parsed.error) {
-        display = parsed.error.includes('Missing or insufficient permissions')
-          ? 'You do not have permission to perform this operation. Please sign in with an authorized account.'
-          : parsed.error;
-      }
-    } catch {
-      // Plain error message
-    }
-    return { hasError: true, message: display };
+    return {
+      hasError: true,
+      message: getSafeErrorMessage(error, 'An unexpected error occurred.'),
+    };
   }
 
   render() {
@@ -37,7 +30,7 @@ export class ErrorBoundary extends React.Component<
             <h1 className="font-display text-xl font-semibold text-zinc-900">
               Something went wrong
             </h1>
-            <p className="mt-3 text-sm text-zinc-600 leading-relaxed">{this.state.message}</p>
+            <p className="mt-3 text-sm text-zinc-600 leading-relaxed break-words">{this.state.message}</p>
             <div className="mt-6 flex items-center justify-center gap-3">
               <button
                 type="button"

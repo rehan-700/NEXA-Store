@@ -30,7 +30,7 @@ service firebase.storage {
     // Note: Keep Firestore admin checks in mind; on Storage, verify admin via Firestore lookup or verified store owner
     function isStoreAdmin() {
       return isVerifiedStoreOwner() ||
-        firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid));
+        firestore.exists(/databases/(ai-studio-caf6bae9-4272-4409-a33c-d3751dca7660)/documents/admins/$(request.auth.uid));
     }
 
     match /products/{productId}/{fileName} {

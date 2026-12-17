@@ -59,7 +59,7 @@ const OWNER_ONLY_TABS: AdminTab[] = ['inbox', 'team', 'settings'];
 
 function AdminDashboardContent() {
   const { user, profile, adminRecord, isOwner, logout } = useAuth();
-  const { settings } = useStore();
+  const { settings, notify } = useStore();
   const navigate = useNavigate();
 
   const [tab, setTab] = useState<AdminTab>('overview');
@@ -87,7 +87,7 @@ function AdminDashboardContent() {
     if (!user?.uid) return;
     setLoading(true);
     try {
-      const [prods, cats, ords, payProf, msgs, logs] = await Promise.all([
+      const results = await Promise.allSettled([
         fetchAllAdminProducts(user.uid, isOwner),
         fetchAllAdminCategories(),
         fetchAllAdminOrders(user.uid, isOwner),
@@ -95,16 +95,22 @@ function AdminDashboardContent() {
         isOwner ? fetchAdminContactMessages() : Promise.resolve<ContactMessage[]>([]),
         isOwner ? fetchAdminAuditLogs() : Promise.resolve<AdminAuditLog[]>([]),
       ]);
-      setProducts(prods);
-      setCategories(cats);
-      setOrders(ords);
-      setPaymentProfile(payProf);
-      setMessages(msgs);
-      setAuditLogs(logs);
+
+      if (results[0].status === 'fulfilled') setProducts(results[0].value);
+      if (results[1].status === 'fulfilled') setCategories(results[1].value);
+      if (results[2].status === 'fulfilled') setOrders(results[2].value);
+      if (results[3].status === 'fulfilled') setPaymentProfile(results[3].value);
+      if (results[4].status === 'fulfilled') setMessages(results[4].value);
+      if (results[5].status === 'fulfilled') setAuditLogs(results[5].value);
+
+      const coreFailed = results.slice(0, 4).some((r) => r.status === 'rejected');
+      if (coreFailed) {
+        notify('error', 'Some dashboard records could not be refreshed. Try refreshing again.');
+      }
     } finally {
       setLoading(false);
     }
-  }, [user?.uid, isOwner]);
+  }, [user?.uid, isOwner, notify]);
 
   useEffect(() => {
     void loadAdminData();
@@ -138,7 +144,7 @@ function AdminDashboardContent() {
   };
 
   return (
-    <div className="min-h-screen bg-zinc-50/70">
+    <div className="min-h-screen bg-zinc-50/70 overflow-x-hidden">
       {/* Clean Single-Row Admin Header (Zero Overlap on Mobile & Desktop) */}
       <header
         className={`sticky top-0 z-40 border-b backdrop-blur-md ${

@@ -62,14 +62,14 @@ service cloud.firestore {
     }
 
     function isVerifiedStoreOwner() {
-      return isVerifiedUser() && (
+      return isVerifiedUser() && 'email' in request.auth.token && (
         request.auth.token.email.lower() == 'khanrehanmd.123@gmail.com' ||
         request.auth.token.email.lower() == 'khanrehanmd.780@gmail.com'
       );
     }
 
     function inviteDocIdForCaller() {
-      return hashing.sha256(request.auth.token.email.lower().toUtf8()).toHexString().lower();
+      return hashing.sha256(('email' in request.auth.token ? request.auth.token.email.lower() : '').toUtf8()).toHexString().lower();
     }
 
     function isAdmin() {
@@ -428,7 +428,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isValidId(categoryId)
         && isAdmin()
-        && (isSuperAdmin() || existing().createdByUid == request.auth.uid)
+        && (isSuperAdmin() || ('createdByUid' in existing() && existing().createdByUid == request.auth.uid))
         && isValidCategory(incoming(), categoryId)
         && incoming().categoryId == existing().categoryId
         && (!('createdByUid' in existing()) || incoming().createdByUid == existing().createdByUid)
@@ -436,17 +436,17 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow delete: if isValidId(categoryId)
         && isAdmin()
-        && (isSuperAdmin() || existing().createdByUid == request.auth.uid);
+        && (isSuperAdmin() || ('createdByUid' in existing() && existing().createdByUid == request.auth.uid));
     }
 
     match /products/{productId} {
       allow get: if isValidId(productId) && (
         existing().isActive == true ||
-        (isAdmin() && existing().sellerUid == request.auth.uid) ||
+        (isAdmin() && 'sellerUid' in existing() && existing().sellerUid == request.auth.uid) ||
         (isSuperAdmin() && !('sellerUid' in existing()))
       );
       allow list: if resource.data.isActive == true ||
-        (isAdmin() && resource.data.sellerUid == request.auth.uid) ||
+        (isAdmin() && 'sellerUid' in resource.data && resource.data.sellerUid == request.auth.uid) ||
         (isSuperAdmin() && !('sellerUid' in resource.data));
       allow create: if isValidId(productId)
         && isAdmin()
@@ -454,6 +454,7 @@ service cloud.firestore {
         && 'sellerUid' in incoming()
         && incoming().sellerUid == request.auth.uid
         && 'sellerEmail' in incoming()
+        && 'email' in request.auth.token
         && incoming().sellerEmail.lower() == request.auth.token.email.lower()
         && exists(/databases/$(database)/documents/categories/$(incoming().categoryId))
         && incoming().createdAt == request.time
@@ -466,11 +467,11 @@ service cloud.firestore {
         && (
           (
             isAdmin()
-            && (existing().sellerUid == request.auth.uid || (!('sellerUid' in existing()) && isSuperAdmin()))
+            && (('sellerUid' in existing() && existing().sellerUid == request.auth.uid) || (!('sellerUid' in existing()) && isSuperAdmin()))
             && 'sellerUid' in incoming()
             && (!('sellerUid' in existing()) ? incoming().sellerUid == request.auth.uid : incoming().sellerUid == existing().sellerUid)
             && 'sellerEmail' in incoming()
-            && (!('sellerEmail' in existing()) ? incoming().sellerEmail.lower() == request.auth.token.email.lower() : incoming().sellerEmail == existing().sellerEmail)
+            && (!('sellerEmail' in existing()) ? ('email' in request.auth.token && incoming().sellerEmail.lower() == request.auth.token.email.lower()) : incoming().sellerEmail == existing().sellerEmail)
             && exists(/databases/$(database)/documents/categories/$(incoming().categoryId))
           ) ||
           (
@@ -491,7 +492,7 @@ service cloud.firestore {
         );
       allow delete: if isValidId(productId)
         && isAdmin()
-        && (existing().sellerUid == request.auth.uid || (!('sellerUid' in existing()) && isSuperAdmin()));
+        && (('sellerUid' in existing() && existing().sellerUid == request.auth.uid) || (!('sellerUid' in existing()) && isSuperAdmin()));
     }
 
     match /carts/{uid} {
@@ -515,13 +516,13 @@ service cloud.firestore {
     match /orders/{orderId} {
       allow get: if isValidId(orderId) && (
         isOwner(existing().userId) ||
-        (isAdmin() && existing().sellerUid == request.auth.uid) ||
-        (isSuperAdmin() && !('sellerUid' in existing()))
+        (isAdmin() && 'sellerUid' in existing() && existing().sellerUid == request.auth.uid) ||
+        (isSuperAdmin() && (!('sellerUid' in existing()) || existing().sellerUid == 'legacy_store'))
       );
       allow list: if isSignedIn() && (
         resource.data.userId == request.auth.uid ||
-        (isAdmin() && resource.data.sellerUid == request.auth.uid) ||
-        (isSuperAdmin() && !('sellerUid' in resource.data))
+        (isAdmin() && 'sellerUid' in resource.data && resource.data.sellerUid == request.auth.uid) ||
+        (isSuperAdmin() && (!('sellerUid' in resource.data) || resource.data.sellerUid == 'legacy_store'))
       );
       allow create: if isValidId(orderId)
         && isVerifiedUser()
@@ -539,7 +540,7 @@ service cloud.firestore {
         && isValidOrder(incoming(), orderId)
         && incoming().orderId == existing().orderId
         && incoming().userId == existing().userId
-        && incoming().sellerUid == existing().sellerUid
+        && (!('sellerUid' in existing()) || incoming().sellerUid == existing().sellerUid)
         && incoming().itemsSnapshot == existing().itemsSnapshot
         && incoming().subtotal == existing().subtotal
         && incoming().shipping == existing().shipping
@@ -550,7 +551,7 @@ service cloud.firestore {
         && (
           (
             isAdmin()
-            && (existing().sellerUid == request.auth.uid || (!('sellerUid' in existing()) && isSuperAdmin()))
+            && (('sellerUid' in existing() && existing().sellerUid == request.auth.uid) || (isSuperAdmin() && (!('sellerUid' in existing()) || existing().sellerUid == 'legacy_store')))
             && incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'paymentStatus', 'paymentReference', 'estimatedDelivery', 'internalNotes', 'statusHistory', 'updatedAt'])
           ) ||
           (

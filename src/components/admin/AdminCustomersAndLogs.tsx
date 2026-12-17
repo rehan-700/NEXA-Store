@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react';
 import { doc, updateDoc } from 'firebase/firestore';
+import { useStore } from '../../context/StoreContext';
 import { db } from '../../lib/firebase';
 import { getMillis } from '../../lib/storeService';
 import { formatCurrencyINR } from '../../utils/commerce';
+import { getSafeErrorMessage } from '../../utils/security';
 import type { AdminAuditLog, ContactMessage, Order } from '../../types/store';
 
 interface BuyerSummary {
@@ -179,12 +181,18 @@ export function AdminLogsAndInbox({
   showLogs = true,
   onReload,
 }: AdminLogsAndInboxProps) {
+  const { notify } = useStore();
   const handleUpdateMessageStatus = async (
     msgId: string,
     status: ContactMessage['status'],
   ) => {
-    await updateDoc(doc(db, 'contactMessages', msgId), { status });
-    await onReload();
+    try {
+      await updateDoc(doc(db, 'contactMessages', msgId), { status });
+      await onReload();
+      notify('success', 'Inquiry status updated.');
+    } catch (err) {
+      notify('error', getSafeErrorMessage(err, 'Unable to update inquiry status.'));
+    }
   };
 
   return (

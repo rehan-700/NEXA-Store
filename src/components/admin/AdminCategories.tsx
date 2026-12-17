@@ -83,14 +83,18 @@ export function AdminCategories({ categories, products, onReload }: AdminCategor
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
-    const computedSlug = slug.trim() || slugify(name);
+    const rawSlug = (slug.trim() || slugify(name)).toLowerCase();
+    const computedSlug =
+      rawSlug.length >= 2 && /^[a-z0-9-]+$/.test(rawSlug)
+        ? rawSlug
+        : `cat-${Date.now().toString(36)}`;
     const parsed = categorySchema.safeParse({
       name,
       slug: computedSlug,
       description,
       image,
       isActive,
-      sortOrder: Number(sortOrder),
+      sortOrder: Number.isFinite(Number(sortOrder)) ? Math.max(0, Math.round(Number(sortOrder))) : 0,
     });
     if (!parsed.success) {
       setErrorMsg(parsed.error.issues[0]?.message || 'Check category inputs.');
@@ -237,7 +241,11 @@ export function AdminCategories({ categories, products, onReload }: AdminCategor
             <span>Category visible on storefront</span>
           </label>
 
-          {errorMsg && <p className="text-xs text-red-600">{errorMsg}</p>}
+          {errorMsg && (
+            <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg break-words overflow-hidden">
+              {errorMsg}
+            </div>
+          )}
 
           <div className="flex gap-2">
             <button

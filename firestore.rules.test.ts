@@ -38,10 +38,14 @@ test('Firestore rules enforce Owner vs Operations Admin separation, merchant iso
   assert.match(rulesText, /match \/adminInvites\/\{inviteId\}[\s\S]*allow list: if isSuperAdmin\(\);/);
   assert.match(rulesText, /match \/storeSettings\/\{settingId\}[\s\S]*isSuperAdmin\(\)/);
   assert.match(rulesText, /match \/adminAuditLogs\/\{logId\}[\s\S]*allow get, list: if isSuperAdmin\(\);/);
-  // 3. Per-admin isolation for products, orders, and personal QR payment profiles
-  assert.match(rulesText, /match \/products\/\{productId\}[\s\S]*existing\(\)\.isActive == true \|\|[\s\S]*existing\(\)\.sellerUid == request\.auth\.uid/);
-  assert.match(rulesText, /match \/orders\/\{orderId\}[\s\S]*existing\(\)\.sellerUid == request\.auth\.uid/);
-  assert.match(rulesText, /match \/orders\/\{orderId\}[\s\S]*incoming\(\)\.sellerUid == existing\(\)\.sellerUid/);
+  // 3. Per-admin isolation for products, orders, and personal QR payment profiles (with CEL missing-key guards)
+  assert.match(rulesText, /match \/categories\/\{categoryId\}[\s\S]*'createdByUid' in existing\(\) && existing\(\)\.createdByUid == request\.auth\.uid/);
+  assert.match(rulesText, /match \/products\/\{productId\}[\s\S]*existing\(\)\.isActive == true \|\|[\s\S]*'sellerUid' in existing\(\) && existing\(\)\.sellerUid == request\.auth\.uid/);
+  assert.match(rulesText, /match \/products\/\{productId\}[\s\S]*'sellerUid' in resource\.data && resource\.data\.sellerUid == request\.auth\.uid/);
+  assert.match(rulesText, /match \/orders\/\{orderId\}[\s\S]*'sellerUid' in existing\(\) && existing\(\)\.sellerUid == request\.auth\.uid/);
+  assert.match(rulesText, /match \/orders\/\{orderId\}[\s\S]*'sellerUid' in resource\.data && resource\.data\.sellerUid == request\.auth\.uid/);
+  assert.match(rulesText, /match \/orders\/\{orderId\}[\s\S]*existing\(\)\.sellerUid == 'legacy_store'/);
+  assert.match(rulesText, /match \/orders\/\{orderId\}[\s\S]*\(!\('sellerUid' in existing\(\)\) \|\| incoming\(\)\.sellerUid == existing\(\)\.sellerUid\)/);
   assert.match(rulesText, /match \/adminPaymentProfiles\/\{adminUid\}[\s\S]*request\.auth\.uid == adminUid/);
   assert.match(rulesText, /match \/adminPaymentProfiles\/\{adminUid\}[\s\S]*allow list: if false;/);
   // 4. Admins cannot act as customers on carts, addresses, or orders

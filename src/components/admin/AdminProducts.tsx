@@ -64,7 +64,10 @@ export function AdminProducts({ products, categories, onReload }: AdminProductsP
     setDescription(p.description);
     setPrice(String(p.price));
     setOriginalPrice(p.originalPrice ? String(p.originalPrice) : '');
-    setCategoryId(p.categoryId);
+    const validCatId = categories.some((c) => c.categoryId === p.categoryId)
+      ? p.categoryId
+      : categories[0]?.categoryId || p.categoryId;
+    setCategoryId(validCatId);
     setStock(String(p.stock));
     setImages(p.images || []);
     setVariations(p.variations || []);
@@ -127,14 +130,24 @@ export function AdminProducts({ products, categories, onReload }: AdminProductsP
     e.preventDefault();
     setErrorMsg('');
 
-    const cat = categories.find((c) => c.categoryId === categoryId);
+    const resolvedCategoryId =
+      categories.find((c) => c.categoryId === categoryId)?.categoryId ||
+      categories[0]?.categoryId ||
+      '';
+    const cat = categories.find((c) => c.categoryId === resolvedCategoryId);
+    const rawSlug = (slug.trim() || slugify(name)).toLowerCase();
+    const safeSlug =
+      rawSlug.length >= 2 && /^[a-z0-9-]+$/.test(rawSlug)
+        ? rawSlug
+        : `prod-${Date.now().toString(36)}`;
+
     const parsed = productSchema.safeParse({
       name,
-      slug: slug.trim() || slugify(name),
+      slug: safeSlug,
       description,
       price: Number(price),
       ...(originalPrice.trim() ? { originalPrice: Number(originalPrice) } : {}),
-      categoryId,
+      categoryId: resolvedCategoryId,
       categoryName: cat?.name || '',
       images,
       stock: Number(stock),
@@ -451,7 +464,11 @@ export function AdminProducts({ products, categories, onReload }: AdminProductsP
             </label>
           </div>
 
-          {errorMsg && <p className="text-xs text-red-600">{errorMsg}</p>}
+          {errorMsg && (
+            <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg break-words overflow-hidden">
+              {errorMsg}
+            </div>
+          )}
 
           <div className="flex gap-2">
             <button

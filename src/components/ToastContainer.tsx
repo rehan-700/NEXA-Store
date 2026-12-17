@@ -25,7 +25,7 @@ export function ToastContainer() {
           {toast.type === 'info' && (
             <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
           )}
-          <span className="flex-1 leading-snug">{toast.message}</span>
+          <span className="flex-1 min-w-0 leading-snug break-words">{toast.message}</span>
           <button
             type="button"
             onClick={() => dismissToast(toast.id)}
