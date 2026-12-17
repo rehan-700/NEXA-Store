@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -10,6 +11,7 @@ import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { z } from 'zod';
 import { calculateOrderTotals, roundCurrency } from './src/utils/commerce.ts';
+import { extractEmailDomain, isValidRealEmail } from './src/utils/security.ts';
 import { checkoutCalculateSchema, ID_PATTERN } from './src/utils/validation.ts';
 import type { OrderItemSnapshot, ShippingSettings } from './src/types/store.ts';
 
@@ -229,6 +231,48 @@ function signOrderVerificationPayload(payload: { uid: string; total: number; ord
     .digest('hex');
 }
 
+async function verifyEmailDomainHasMx(domain: string): Promise<boolean> {
+  if (!domain) return false;
+  const timeoutPromise = new Promise<boolean>((resolve) => {
+    setTimeout(() => resolve(true), 2500);
+  });
+
+  const lookupPromise = (async () => {
+    try {
+      const mxRecords = await dns.resolveMx(domain);
+      if (Array.isArray(mxRecords) && mxRecords.length > 0) {
+        // Reject RFC 7505 null MX (exchange === '' or '.')
+        return mxRecords.some((r) => Boolean(r.exchange && r.exchange.trim() !== '' && r.exchange.trim() !== '.'));
+      }
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'ENOTFOUND' || code === 'NXDOMAIN') {
+        return false;
+      }
+    }
+
+    // Fallback check for A/AAAA records when MX is absent (RFC 5321 fallback)
+    try {
+      const v4 = await dns.resolve4(domain);
+      if (Array.isArray(v4) && v4.length > 0) return true;
+    } catch {
+      // ignore and test AAAA
+    }
+    try {
+      const v6 = await dns.resolve6(domain);
+      if (Array.isArray(v6) && v6.length > 0) return true;
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'ENOTFOUND' || code === 'ENODATA') {
+        return false;
+      }
+    }
+    return true;
+  })();
+
+  return Promise.race([lookupPromise, timeoutPromise]);
+}
+
 async function createServer() {
   const app = express();
   app.set('trust proxy', 1);
@@ -272,9 +316,45 @@ async function createServer() {
     });
   });
 
+  app.post('/api/security/check-email', sensitiveLimiter, async (req, res) => {
+    const bodySchema = z.object({
+      email: z.string().trim().max(200),
+    });
+    const parsed = bodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.json({ valid: false, reason: 'Enter a valid email address.' });
+      return;
+    }
+
+    const normalized = parsed.data.email.toLowerCase();
+    if (!isValidRealEmail(normalized)) {
+      res.json({
+        valid: false,
+        reason: 'Temporary, disposable, or fake email addresses are not permitted.',
+      });
+      return;
+    }
+
+    const domain = extractEmailDomain(normalized);
+    const hasMx = await verifyEmailDomainHasMx(domain);
+    if (!hasMx) {
+      res.json({
+        valid: false,
+        reason: 'Email domain does not appear to accept email. Use a valid personal or work email address.',
+      });
+      return;
+    }
+
+    res.json({ valid: true });
+  });
+
   app.post('/api/checkout/calculate', requireAuth, async (req: AuthenticatedRequest, res) => {
     if (!req.authUser?.emailVerified) {
       res.status(403).json({ error: 'Please verify your email address before proceeding to checkout.' });
+      return;
+    }
+    if (!isValidRealEmail(req.authUser.email)) {
+      res.status(403).json({ error: 'Temporary or invalid email accounts are not permitted at checkout.' });
       return;
     }
 
@@ -304,6 +384,15 @@ async function createServer() {
   });
 
   app.post('/api/notifications/order-event', sensitiveLimiter, requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!req.authUser?.emailVerified) {
+      res.status(403).json({ error: 'Verified email account is required.' });
+      return;
+    }
+    if (!isValidRealEmail(req.authUser.email)) {
+      res.status(403).json({ error: 'Temporary or invalid email accounts are not permitted.' });
+      return;
+    }
+
     const smtp = getSmtpConfig();
     if (!smtp.configured) {
       res.json({
@@ -315,21 +404,26 @@ async function createServer() {
     }
 
     const mailSchema = z.object({
-      to: z.string().email().max(200),
+      to: z.string().trim().email().max(200),
       orderId: z.string().min(2).max(128).regex(ID_PATTERN),
       eventType: z.enum(['order_placed', 'payment_confirmed', 'status_updated', 'order_cancelled']),
       statusLabel: z.string().min(2).max(80),
       total: z.number().nonnegative(),
     });
     const parsed = mailSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid notification payload.' });
+    if (!parsed.success || !isValidRealEmail(parsed.data.to)) {
+      res.status(400).json({ error: 'Invalid notification payload or disposable recipient email.' });
       return;
     }
 
-    const isAdmin = req.authUser ? await isVerifiedAdminCaller(req.authUser) : false;
-    if (!isAdmin && parsed.data.to.toLowerCase() !== req.authUser?.email) {
-      res.status(403).json({ error: 'Not authorized to send email to this recipient.' });
+    const isAdmin = await isVerifiedAdminCaller(req.authUser);
+    const orderDoc = await fetchFirestoreDocument('orders', parsed.data.orderId, req.authUser.idToken).catch(() => null);
+    if (!orderDoc) {
+      res.status(404).json({ error: 'Referenced order record was not found.' });
+      return;
+    }
+    if (!isAdmin && (orderDoc.userId !== req.authUser.uid || parsed.data.to.toLowerCase() !== req.authUser.email)) {
+      res.status(403).json({ error: 'Not authorized to send notifications for this order.' });
       return;
     }
 

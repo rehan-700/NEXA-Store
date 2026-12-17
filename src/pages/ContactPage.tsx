@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Mail, Phone, Send } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { submitContactMessage } from '../lib/storeService';
+import { getSafeErrorMessage } from '../utils/security';
 import { contactFormSchema } from '../utils/validation';
 
 export function ContactPage() {
@@ -36,7 +37,7 @@ export function ContactPage() {
       setMessage('');
       notify('success', 'Your inquiry has been received.');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to send message right now.');
+      setErrorMsg(getSafeErrorMessage(err, 'Unable to send message right now.'));
     } finally {
       setSubmitting(false);
     }

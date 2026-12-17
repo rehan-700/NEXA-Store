@@ -10,6 +10,7 @@ import {
   requestOrderCancellation,
 } from '../lib/storeService';
 import { formatCurrencyINR, ORDER_STATUS_SEQUENCE } from '../utils/commerce';
+import { getSafeErrorMessage } from '../utils/security';
 import { ConfirmModal } from '../components/ConfirmModal';
 import type { Order } from '../types/store';
 
@@ -83,7 +84,7 @@ export function OrderTrackingPage() {
       notify('success', 'Cancellation request submitted for store review.');
       setCancelModalOpen(false);
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to submit cancellation request.');
+      notify('error', getSafeErrorMessage(err, 'Unable to submit cancellation request.'));
     } finally {
       setCancelling(false);
     }
@@ -169,7 +170,25 @@ export function OrderTrackingPage() {
                     {order.paymentMethod === 'cod'
                       ? 'Cash on Delivery'
                       : order.paymentMethodLabel || 'Online Payment (UPI / QR)'}{' '}
-                    (<span className="capitalize">{order.paymentStatus.replace(/_/g, ' ')}</span>)
+                    (
+                    <span
+                      className={`font-medium ${
+                        order.paymentStatus === 'paid'
+                          ? 'text-emerald-700'
+                          : order.paymentStatus === 'pending_verification'
+                            ? 'text-amber-700'
+                            : 'text-zinc-700'
+                      }`}
+                    >
+                      {order.paymentStatus === 'paid'
+                        ? 'Verified Paid'
+                        : order.paymentStatus === 'pending_verification'
+                          ? 'Pending Verification (Not Paid Yet)'
+                          : order.paymentStatus === 'cod_pending'
+                            ? 'Unpaid (COD)'
+                            : order.paymentStatus.replace(/_/g, ' ')}
+                    </span>
+                    )
                     {order.paymentReference ? (
                       <>
                         {' '}

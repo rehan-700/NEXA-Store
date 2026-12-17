@@ -11,15 +11,17 @@ import {
   updateAdminUserRole,
 } from '../../lib/storeService';
 import type { AdminInvite, AdminUser } from '../../types/store';
+import { getSafeErrorMessage } from '../../utils/security';
+import { realEmailSchema } from '../../utils/validation';
 import { ConfirmModal } from '../ConfirmModal';
 
 const grantEmailSchema = z.object({
-  email: z.string().trim().email('Please enter a valid email address.').max(200),
+  email: realEmailSchema,
   role: z.enum(['owner', 'admin']),
 });
 
 export function AdminTeamAccess() {
-  const { user, isAdmin, notify: _unused } = { ...useAuth(), notify: undefined };
+  const { user, isOwner } = useAuth();
   const { notify } = useStore();
 
   const [emailInput, setEmailInput] = useState('');
@@ -40,7 +42,7 @@ export function AdminTeamAccess() {
       setAdminUsers(usersList);
       setInvites(invitesList);
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to load admin team list.');
+      notify('error', getSafeErrorMessage(err, 'Unable to load admin team list.'));
     } finally {
       setLoading(false);
     }
@@ -52,8 +54,8 @@ export function AdminTeamAccess() {
 
   const handleGrant = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !isAdmin) {
-      notify('error', 'Administrator verification required.');
+    if (!user || !isOwner) {
+      notify('error', 'Store Owner authorization required.');
       return;
     }
 
@@ -73,19 +75,19 @@ export function AdminTeamAccess() {
       );
       notify(
         'success',
-        `${parsed.data.email.toLowerCase()} granted ${parsed.data.role === 'owner' ? 'Owner' : 'Admin'} access. If signed in as a customer, their session switches to Admin automatically.`,
+        `${parsed.data.email.toLowerCase()} granted ${parsed.data.role === 'owner' ? 'Owner' : 'Admin'} access. Their account uses a separate ${parsed.data.role === 'owner' ? 'Owner' : 'Operations Admin'} workspace.`,
       );
       setEmailInput('');
       await loadTeam();
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to grant access.');
+      notify('error', getSafeErrorMessage(err, 'Unable to grant access.'));
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleRoleToggle = async (admin: AdminUser) => {
-    if (!isAdmin) return;
+    if (!isOwner) return;
     if (admin.uid === user?.uid) {
       notify('error', 'You cannot demote your own active session.');
       return;
@@ -96,7 +98,7 @@ export function AdminTeamAccess() {
       notify('success', `Updated ${admin.email} to ${nextRole}.`);
       await loadTeam();
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to update role.');
+      notify('error', getSafeErrorMessage(err, 'Unable to update role.'));
     }
   };
 
@@ -108,7 +110,7 @@ export function AdminTeamAccess() {
       setRevokeTarget(null);
       await loadTeam();
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to revoke access.');
+      notify('error', getSafeErrorMessage(err, 'Unable to revoke access.'));
     }
   };
 
@@ -175,7 +177,7 @@ export function AdminTeamAccess() {
           </p>
         </div>
 
-        {isAdmin && (
+        {isOwner && (
           <form onSubmit={handleGrant} className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-2">
             <div className="sm:col-span-6">
               <label htmlFor="grant-admin-email" className="block text-xs font-medium text-zinc-700 mb-1">
@@ -271,7 +273,7 @@ export function AdminTeamAccess() {
                   </div>
                 </div>
 
-                {isAdmin && !row.isPrimaryOwner && !isSelf && (
+                {isOwner && !row.isPrimaryOwner && !isSelf && (
                   <div className="flex items-center gap-2 shrink-0">
                     {row.activeAdmin && (
                       <button

@@ -4,13 +4,16 @@ import { Eye, EyeOff, Lock, Mail, RefreshCw, ShieldCheck } from 'lucide-react';
 import { evaluatePasswordStrength } from '../utils/commerce';
 import { formatGoogleAuthError, useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
-import { signInSchema, signUpSchema } from '../utils/validation';
+import { safeFetchJson } from '../lib/storeService';
+import { getSafeErrorMessage } from '../utils/security';
+import { realEmailSchema, signInSchema, signUpSchema } from '../utils/validation';
 
 type AuthMode = 'signin' | 'signup' | 'forgot';
 
 export function AuthPage() {
   const {
     user,
+    isAdmin,
     authReady,
     authRedirectError,
     clearAuthRedirectError,
@@ -24,7 +27,8 @@ export function AuthPage() {
   const { settings, notify } = useStore();
   const navigate = useNavigate();
   const location = useLocation();
-  const redirectTo = (location.state as { from?: string } | null)?.from || '/account';
+  const explicitFrom = (location.state as { from?: string } | null)?.from;
+  const redirectTo = explicitFrom || (isAdmin ? '/admin' : '/account');
 
   const [mode, setMode] = useState<AuthMode>('signin');
   const [fullName, setFullName] = useState('');
@@ -101,6 +105,19 @@ export function AuthPage() {
     }
     setLoading(true);
     try {
+      const mxCheck = await safeFetchJson<{ valid: boolean; reason?: string }>(
+        '/api/security/check-email',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: parsed.data.email }),
+        },
+      );
+      if (mxCheck && !mxCheck.valid) {
+        setErrorMsg(mxCheck.reason || 'This email domain cannot receive verification mail.');
+        return;
+      }
+
       await signUpWithEmail(parsed.data.fullName, parsed.data.email, parsed.data.password);
       setInfoMsg('Account created. A verification email has been sent to your inbox.');
       notify('success', 'Account created! Please verify your email address.');
@@ -113,7 +130,12 @@ export function AuthPage() {
           'Email/Password sign-in is not yet enabled in Firebase Console Authentication settings.',
         );
       } else {
-        setErrorMsg('Unable to complete registration. Please verify your details or sign in instead.');
+        setErrorMsg(
+          getSafeErrorMessage(
+            err,
+            'Unable to complete registration. Please verify your details or sign in instead.',
+          ),
+        );
       }
     } finally {
       setLoading(false);
@@ -124,13 +146,14 @@ export function AuthPage() {
     e.preventDefault();
     setErrorMsg('');
     setInfoMsg('');
-    if (!email.trim() || !email.includes('@')) {
-      setErrorMsg('Enter a valid email address.');
+    const parsedEmail = realEmailSchema.safeParse(email);
+    if (!parsedEmail.success) {
+      setErrorMsg(parsedEmail.error.issues[0]?.message || 'Enter a valid email address.');
       return;
     }
     setLoading(true);
     try {
-      await resetPassword(email.trim());
+      await resetPassword(parsedEmail.data);
     } catch {
       // Suppress user-not-found to prevent email enumeration
     } finally {

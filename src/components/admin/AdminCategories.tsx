@@ -7,6 +7,7 @@ import {
   uploadStoreImage,
 } from '../../lib/storeService';
 import { sanitizeImageUrl, slugify } from '../../utils/commerce';
+import { getSafeErrorMessage } from '../../utils/security';
 import { categorySchema } from '../../utils/validation';
 import { ConfirmModal } from '../ConfirmModal';
 import type { Category, Product } from '../../types/store';
@@ -71,7 +72,7 @@ export function AdminCategories({ categories, products, onReload }: AdminCategor
       setImage(url);
       notify('success', 'Category image uploaded.');
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Upload failed.');
+      notify('error', getSafeErrorMessage(err, 'Upload failed.'));
     } finally {
       setUploading(false);
     }
@@ -109,7 +110,7 @@ export function AdminCategories({ categories, products, onReload }: AdminCategor
       resetForm();
       notify('success', editingId ? 'Category updated.' : 'Category created.');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to save category.');
+      setErrorMsg(getSafeErrorMessage(err, 'Unable to save category.'));
     } finally {
       setSaving(false);
     }
@@ -132,7 +133,7 @@ export function AdminCategories({ categories, products, onReload }: AdminCategor
       await Promise.all([onReload(), refreshCatalog()]);
       notify('success', 'Category deleted.');
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to delete category.');
+      notify('error', getSafeErrorMessage(err, 'Unable to delete category.'));
     } finally {
       setDeleteTarget(null);
     }

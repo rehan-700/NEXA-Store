@@ -5,6 +5,7 @@ import { useStore } from '../../context/StoreContext';
 import { DEFAULT_STORE_SETTINGS } from '../../lib/storeDefaults';
 import { saveAdminStoreSettings, uploadStoreImage } from '../../lib/storeService';
 import { sanitizeImageUrl } from '../../utils/commerce';
+import { getSafeErrorMessage } from '../../utils/security';
 import type { StoreSettings } from '../../types/store';
 
 export function AdminSettings() {
@@ -72,7 +73,7 @@ export function AdminSettings() {
         notify('success', 'Banner image uploaded.');
       }
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Upload failed.');
+      notify('error', getSafeErrorMessage(err, 'Upload failed.'));
     } finally {
       setUploadingField(null);
       e.target.value = '';
@@ -87,7 +88,7 @@ export function AdminSettings() {
       await refreshCatalog();
       notify('success', 'Store settings, payment QR, and policies updated.');
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Failed to save settings.');
+      notify('error', getSafeErrorMessage(err, 'Failed to save settings.'));
     } finally {
       setSaving(false);
     }
@@ -697,8 +698,8 @@ export function AdminProfileSection() {
     e.preventDefault();
     setMsg('');
     setErr('');
-    if (newPw.length < 8) {
-      setErr('New password must be at least 8 characters.');
+    if (newPw.length < 8 || !/[A-Z]/.test(newPw) || !/[0-9]/.test(newPw)) {
+      setErr('New password must be at least 8 characters with an uppercase letter and number.');
       return;
     }
     try {
@@ -707,7 +708,7 @@ export function AdminProfileSection() {
       setNewPw('');
       setMsg('Administrator password updated.');
     } catch (error) {
-      setErr(error instanceof Error ? error.message : 'Unable to update password.');
+      setErr(getSafeErrorMessage(error, 'Unable to update password.'));
     }
   };
 

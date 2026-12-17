@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { CheckCircle2, Package } from 'lucide-react';
+import { CheckCircle2, Clock, Package } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
 import { fetchOrderById, getMillis } from '../lib/storeService';
@@ -56,22 +56,57 @@ export function OrderConfirmationPage() {
 
   const createdMs = getMillis(order.createdAt);
   const formattedDate = createdMs ? new Date(createdMs).toLocaleString('en-IN') : 'Just now';
+  const isPaymentVerified = order.paymentStatus === 'paid';
+  const isPaymentPending = order.paymentStatus === 'pending_verification';
+  const paymentBadgeLabel =
+    order.paymentStatus === 'paid'
+      ? 'Verified Paid'
+      : order.paymentStatus === 'pending_verification'
+        ? 'Pending Payment Verification (Not Confirmed Paid)'
+        : order.paymentStatus === 'cod_pending'
+          ? 'Unpaid — Cash on Delivery'
+          : order.paymentStatus.replace(/_/g, ' ');
 
   return (
     <main className="max-w-3xl mx-auto px-4 sm:px-6 py-12">
       <div className="bg-white border border-zinc-200 rounded-xl p-6 sm:p-10 space-y-8">
         <div className="flex items-start gap-4">
-          <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-            <CheckCircle2 className="w-6 h-6" />
+          <div
+            className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+              isPaymentPending
+                ? 'bg-amber-50 text-amber-600'
+                : 'bg-emerald-50 text-emerald-600'
+            }`}
+          >
+            {isPaymentPending ? (
+              <Clock className="w-6 h-6" />
+            ) : (
+              <CheckCircle2 className="w-6 h-6" />
+            )}
           </div>
           <div>
-            <p className="text-xs font-medium text-emerald-700">Order Confirmed</p>
+            <p
+              className={`text-xs font-medium ${
+                isPaymentPending ? 'text-amber-700' : 'text-emerald-700'
+              }`}
+            >
+              {isPaymentPending
+                ? 'Order Submitted — Payment Verification Pending'
+                : isPaymentVerified
+                  ? 'Order Confirmed & Payment Verified'
+                  : 'Order Submitted (Cash on Delivery)'}
+            </p>
             <h1 className="mt-1 font-display text-2xl font-semibold text-zinc-900">
               Thank you, {order.customerDetails.fullName}
             </h1>
             <p className="mt-1 text-sm text-zinc-600">
               Order ID <span className="font-mono font-medium text-zinc-900">{order.orderId}</span> · Placed on {formattedDate}
             </p>
+            {isPaymentPending && (
+              <p className="mt-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                Your UTR reference has been recorded for manual store verification. Payment is NOT marked as paid until confirmed against our bank / UPI settlement.
+              </p>
+            )}
           </div>
         </div>
 
@@ -112,8 +147,16 @@ export function OrderConfirmationPage() {
             )}
             <p className="text-zinc-700">
               Payment Status:{' '}
-              <span className="font-medium text-zinc-900 capitalize">
-                {order.paymentStatus.replace(/_/g, ' ')}
+              <span
+                className={`font-medium ${
+                  isPaymentVerified
+                    ? 'text-emerald-700'
+                    : isPaymentPending
+                      ? 'text-amber-700'
+                      : 'text-zinc-900'
+                }`}
+              >
+                {paymentBadgeLabel}
               </span>
             </p>
             <p className="text-zinc-700">

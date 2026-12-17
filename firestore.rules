@@ -35,6 +35,32 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
+    function isRealEmail(email) {
+      return email is string
+        && email.size() >= 5
+        && email.size() <= 200
+        && email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && !email.lower().matches('.*@(.*\\.)?(mailinator\\.com|yopmail\\.(com|fr|net)|guerrillamail\\.(com|org|net|biz|de|info)|guerrillamailblock\\.com|sharklasers\\.com|grr\\.la|10minutemail\\.(com|net|co\\.uk)|temp-?mail\\.(org|io|de|ru|com|net)|tempmail(address|o)?\\.(com|net|org|de|eu|it|co|us)|trash-?mail\\.(com|org|net|me|at|de)|throwawaymail\\.com|getnada\\.com|maildrop\\.cc|fakeinbox\\.com|fakemail\\.(net|fr)|fakemailgenerator\\.com|dispostable\\.com|mintemail\\.com|mohmal\\.(com|im|in)|emailondeck\\.com|1secmail\\.(com|org|net)|tmpmail\\.(org|net)|mailnesia\\.com|mytemp\\.email|tmailor\\.com|burnermail\\.io|mailsac\\.com|anonaddy\\.com|example\\.(com|org|net)|test\\.(com|org|net)|fake\\.(com|org))$')
+        && !email.lower().matches('.*\\.(test|invalid|local|localhost|example|arpa|onion)$');
+    }
+
+    function isValidIndianPhone(phone) {
+      return phone is string
+        && phone.size() >= 10
+        && phone.size() <= 20
+        && phone.matches('^(\\+91[\\s\\-]?)?[6-9][0-9\\s\\-()]{9,17}$');
+    }
+
+    function isValidIndianPinCode(pin) {
+      return pin is string
+        && pin.matches('^[1-8][0-9]{5}$')
+        && !(pin in ['111111', '222222', '333333', '444444', '555555', '666666', '777777', '888888', '123456', '654321', '123123']);
+    }
+
+    function isValidPaymentReference(ref) {
+      return ref is string && ref.matches('^[A-Za-z0-9_\\-]{10,64}$');
+    }
+
     function isVerifiedStoreOwner() {
       return isVerifiedUser() && (
         request.auth.token.email.lower() == 'khanrehanmd.123@gmail.com' ||
@@ -68,7 +94,7 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'email', 'fullName', 'role', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['uid', 'email', 'fullName', 'role', 'createdAt', 'updatedAt'])
         && isValidId(data.uid) && data.uid == uid
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && isRealEmail(data.email)
         && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
         && data.role in ['owner', 'admin']
         && data.createdAt is timestamp
@@ -79,10 +105,10 @@ service cloud.firestore {
       return data.keys().hasAll(['inviteId', 'email', 'role', 'addedByUid', 'addedByEmail', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['inviteId', 'email', 'role', 'addedByUid', 'addedByEmail', 'createdAt', 'updatedAt'])
         && isValidId(data.inviteId) && data.inviteId == inviteId
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && isRealEmail(data.email)
         && data.role in ['owner', 'admin']
         && isValidId(data.addedByUid)
-        && data.addedByEmail is string && data.addedByEmail.size() >= 3 && data.addedByEmail.size() <= 200
+        && isRealEmail(data.addedByEmail)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -92,8 +118,8 @@ service cloud.firestore {
         && data.keys().hasOnly(['uid', 'fullName', 'email', 'phone', 'emailVerified', 'deleteRequested', 'deleteRequestedAt', 'createdAt', 'updatedAt'])
         && isValidId(data.uid) && data.uid == uid
         && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
-        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 24))
+        && isRealEmail(data.email)
+        && (!('phone' in data) || data.phone == '' || isValidIndianPhone(data.phone))
         && (!('emailVerified' in data) || data.emailVerified is bool)
         && (!('deleteRequested' in data) || data.deleteRequested is bool)
         && (!('deleteRequestedAt' in data) || data.deleteRequestedAt is timestamp)
@@ -108,14 +134,14 @@ service cloud.firestore {
         && isValidId(data.userId)
         && (!('label' in data) || (data.label is string && data.label.size() <= 40))
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
-        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 20
-        && data.addressLine1 is string && data.addressLine1.size() >= 3 && data.addressLine1.size() <= 240
+        && isRealEmail(data.email)
+        && isValidIndianPhone(data.phone)
+        && data.addressLine1 is string && data.addressLine1.size() >= 8 && data.addressLine1.size() <= 240
         && (!('apartment' in data) || (data.apartment is string && data.apartment.size() <= 120))
         && data.area is string && data.area.size() >= 2 && data.area.size() <= 120
         && data.city is string && data.city.size() >= 2 && data.city.size() <= 80
         && data.state is string && data.state.size() >= 2 && data.state.size() <= 80
-        && data.pinCode is string && data.pinCode.size() >= 4 && data.pinCode.size() <= 12 && data.pinCode.matches('^[0-9]{4,12}$')
+        && isValidIndianPinCode(data.pinCode)
         && (!('instructions' in data) || (data.instructions is string && data.instructions.size() <= 300))
         && (!('isDefault' in data) || data.isDefault is bool)
         && data.createdAt is timestamp
@@ -175,25 +201,29 @@ service cloud.firestore {
         && data.customerDetails.keys().hasAll(['fullName', 'email', 'phone', 'addressLine1', 'area', 'city', 'state', 'pinCode'])
         && data.customerDetails.keys().hasOnly(['fullName', 'email', 'phone', 'addressLine1', 'apartment', 'area', 'city', 'state', 'pinCode', 'instructions'])
         && data.customerDetails.fullName is string && data.customerDetails.fullName.size() >= 2 && data.customerDetails.fullName.size() <= 120
-        && data.customerDetails.email is string && data.customerDetails.email.size() >= 3 && data.customerDetails.email.size() <= 200
-        && data.customerDetails.phone is string && data.customerDetails.phone.size() >= 7 && data.customerDetails.phone.size() <= 20
-        && data.customerDetails.addressLine1 is string && data.customerDetails.addressLine1.size() >= 3 && data.customerDetails.addressLine1.size() <= 240
+        && isRealEmail(data.customerDetails.email)
+        && isValidIndianPhone(data.customerDetails.phone)
+        && data.customerDetails.addressLine1 is string && data.customerDetails.addressLine1.size() >= 8 && data.customerDetails.addressLine1.size() <= 240
         && (!('apartment' in data.customerDetails) || (data.customerDetails.apartment is string && data.customerDetails.apartment.size() <= 120))
         && data.customerDetails.area is string && data.customerDetails.area.size() >= 2 && data.customerDetails.area.size() <= 120
         && data.customerDetails.city is string && data.customerDetails.city.size() >= 2 && data.customerDetails.city.size() <= 80
         && data.customerDetails.state is string && data.customerDetails.state.size() >= 2 && data.customerDetails.state.size() <= 80
-        && data.customerDetails.pinCode is string && data.customerDetails.pinCode.size() >= 4 && data.customerDetails.pinCode.size() <= 12 && data.customerDetails.pinCode.matches('^[0-9]{4,12}$')
+        && isValidIndianPinCode(data.customerDetails.pinCode)
         && (!('instructions' in data.customerDetails) || (data.customerDetails.instructions is string && data.customerDetails.instructions.size() <= 300))
         && data.itemsSnapshot is list && data.itemsSnapshot.size() >= 1 && data.itemsSnapshot.size() <= 50
         && data.subtotal is number && data.subtotal > 0
         && data.shipping is number && data.shipping >= 0
         && data.tax is number && data.tax >= 0
         && data.total is number && data.total > 0
+        && data.total >= data.subtotal
+        && data.total >= (data.subtotal + data.shipping + data.tax - 0.05)
+        && data.total <= (data.subtotal + data.shipping + data.tax + 0.05)
         && data.paymentMethod in ['cod', 'upi_qr']
         && data.paymentStatus in ['cod_pending', 'pending_verification', 'paid', 'failed', 'refund_initiated', 'refunded']
         && data.orderStatus in ['Order Placed', 'Confirmed', 'Processing', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled', 'Refund Initiated', 'Refunded']
+        && (data.paymentMethod == 'cod' || ('paymentReference' in data && isValidPaymentReference(data.paymentReference)))
         && (!('paymentMethodLabel' in data) || (data.paymentMethodLabel is string && data.paymentMethodLabel.size() <= 80))
-        && (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 128))
+        && (!('paymentReference' in data) || isValidPaymentReference(data.paymentReference))
         && (!('serverVerificationToken' in data) || (data.serverVerificationToken is string && data.serverVerificationToken.size() <= 256))
         && (!('estimatedDelivery' in data) || (data.estimatedDelivery is string && data.estimatedDelivery.size() <= 120))
         && (!('internalNotes' in data) || (data.internalNotes is string && data.internalNotes.size() <= 2000))
@@ -208,7 +238,7 @@ service cloud.firestore {
       return data.keys().hasAll(['storeName', 'shippingSettings', 'homepageSettings', 'policies', 'updatedAt'])
         && data.keys().hasOnly(['storeName', 'supportEmail', 'supportPhone', 'shippingSettings', 'onlinePaymentSettings', 'homepageSettings', 'policies', 'socialLinks', 'updatedAt'])
         && data.storeName is string && data.storeName.size() >= 2 && data.storeName.size() <= 80
-        && (!('supportEmail' in data) || (data.supportEmail is string && data.supportEmail.size() <= 200))
+        && (!('supportEmail' in data) || data.supportEmail == '' || isRealEmail(data.supportEmail))
         && (!('supportPhone' in data) || (data.supportPhone is string && data.supportPhone.size() <= 30))
         && data.shippingSettings is map
         && (!('onlinePaymentSettings' in data) || data.onlinePaymentSettings is map)
@@ -222,7 +252,7 @@ service cloud.firestore {
       return data.keys().hasAll(['subscriberId', 'email', 'consentAccepted', 'createdAt'])
         && data.keys().hasOnly(['subscriberId', 'email', 'consentAccepted', 'createdAt'])
         && isValidId(data.subscriberId) && data.subscriberId == subscriberId
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && isRealEmail(data.email)
         && data.consentAccepted == true
         && data.createdAt is timestamp;
     }
@@ -232,7 +262,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['messageId', 'name', 'email', 'subject', 'message', 'status', 'createdAt'])
         && isValidId(data.messageId) && data.messageId == messageId
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && isRealEmail(data.email)
         && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 160
         && data.message is string && data.message.size() >= 5 && data.message.size() <= 2500
         && data.status in ['new', 'reviewed', 'resolved']
@@ -244,7 +274,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['logId', 'adminUid', 'adminEmail', 'action', 'target', 'details', 'timestamp'])
         && isValidId(data.logId) && data.logId == logId
         && isValidId(data.adminUid) && data.adminUid == request.auth.uid
-        && data.adminEmail is string && data.adminEmail.size() >= 3 && data.adminEmail.size() <= 200
+        && isRealEmail(data.adminEmail)
         && data.action is string && data.action.size() >= 2 && data.action.size() <= 120
         && data.target is string && data.target.size() >= 1 && data.target.size() <= 200
         && (!('details' in data) || (data.details is string && data.details.size() <= 1000))
@@ -260,8 +290,8 @@ service cloud.firestore {
     }
 
     match /admins/{uid} {
-      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isValidId(uid) && (isOwner(uid) || isSuperAdmin());
+      allow list: if isSuperAdmin();
       allow create: if isValidId(uid)
         && isValidAdminUser(incoming(), uid)
         && incoming().createdAt == request.time
@@ -275,16 +305,17 @@ service cloud.firestore {
             && incoming().email.lower() == request.auth.token.email.lower()
             && incoming().role == get(/databases/$(database)/documents/adminInvites/$(inviteDocIdForCaller())).data.role
           ) ||
-          isAdmin()
+          isSuperAdmin()
         );
       allow update: if isValidId(uid)
-        && isAdmin()
+        && isSuperAdmin()
         && isValidAdminUser(incoming(), uid)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (!(existing().email.lower() in ['khanrehanmd.123@gmail.com', 'khanrehanmd.780@gmail.com']) || incoming().role == 'owner');
       allow delete: if isValidId(uid)
-        && isAdmin()
+        && isSuperAdmin()
         && uid != request.auth.uid
         && existing().email.lower() != 'khanrehanmd.123@gmail.com'
         && existing().email.lower() != 'khanrehanmd.780@gmail.com';
@@ -292,24 +323,24 @@ service cloud.firestore {
 
     match /adminInvites/{inviteId} {
       allow get: if isValidId(inviteId) && (
-        isAdmin() ||
+        isSuperAdmin() ||
         (isVerifiedUser() && inviteId == inviteDocIdForCaller())
       );
-      allow list: if isAdmin();
+      allow list: if isSuperAdmin();
       allow create: if isValidId(inviteId)
-        && isAdmin()
+        && isSuperAdmin()
         && isValidAdminInvite(incoming(), inviteId)
         && incoming().addedByUid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(inviteId)
-        && isAdmin()
+        && isSuperAdmin()
         && isValidAdminInvite(incoming(), inviteId)
         && incoming().inviteId == existing().inviteId
         && incoming().email == existing().email
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(inviteId) && isAdmin();
+      allow delete: if isValidId(inviteId) && isSuperAdmin();
     }
 
     match /users/{uid} {
@@ -318,6 +349,8 @@ service cloud.firestore {
       allow create: if isValidId(uid)
         && isOwner(uid)
         && isValidUserProfile(incoming(), uid)
+        && (!('email' in request.auth.token) || incoming().email.lower() == request.auth.token.email.lower())
+        && (!('emailVerified' in incoming()) || incoming().emailVerified == (request.auth.token.email_verified == true))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(uid)
@@ -329,6 +362,8 @@ service cloud.firestore {
           isAdmin() ||
           (
             isOwner(uid)
+            && incoming().email == existing().email
+            && (!('emailVerified' in incoming()) || incoming().emailVerified == (request.auth.token.email_verified == true))
             && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'emailVerified', 'deleteRequested', 'deleteRequestedAt', 'updatedAt'])
           )
         );
@@ -400,6 +435,7 @@ service cloud.firestore {
             && existsAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
             && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.userId == request.auth.uid
             && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.createdAt == request.time
+            && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.paymentStatus in ['cod_pending', 'pending_verification']
           )
         );
       allow delete: if isValidId(productId) && isAdmin();
@@ -465,11 +501,11 @@ service cloud.firestore {
     match /storeSettings/{settingId} {
       allow get, list: if true;
       allow create: if isValidId(settingId)
-        && isAdmin()
+        && isSuperAdmin()
         && isValidStoreSettings(incoming())
         && incoming().updatedAt == request.time;
       allow update: if isValidId(settingId)
-        && isAdmin()
+        && isSuperAdmin()
         && isValidStoreSettings(incoming())
         && incoming().updatedAt == request.time;
       allow delete: if false;
@@ -498,7 +534,7 @@ service cloud.firestore {
     }
 
     match /adminAuditLogs/{logId} {
-      allow get, list: if isAdmin();
+      allow get, list: if isSuperAdmin();
       allow create: if isValidId(logId)
         && isAdmin()
         && isValidAdminAuditLog(incoming(), logId)

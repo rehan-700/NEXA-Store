@@ -24,6 +24,7 @@ import {
   upsertUserProfile,
 } from '../lib/storeService';
 import type { AdminInvite, AdminUser, UserProfile } from '../types/store';
+import { isValidRealEmail } from '../utils/security';
 
 export const DESIGNATED_OWNER_EMAILS = [
   'khanrehanmd.123@gmail.com',
@@ -93,6 +94,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     const syncPromise = (async () => {
+      const normalizedAuthEmail = (firebaseUser.email || '').trim().toLowerCase();
+      if (!isValidRealEmail(normalizedAuthEmail)) {
+        await signOut(auth);
+        setProfile(null);
+        setAdminRecord(null);
+        setAuthRedirectError('Temporary, disposable, or fake email addresses are not permitted on NEXA Store.');
+        return;
+      }
+
       const userPath = `users/${firebaseUser.uid}`;
       try {
         const snap = await getDoc(doc(db, 'users', firebaseUser.uid));
@@ -301,16 +311,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [user, user?.uid, user?.emailVerified, sessionTick]);
 
   const signUpWithEmail = async (fullName: string, email: string, password: string) => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!isValidRealEmail(cleanEmail)) {
+      throw new Error('Temporary, disposable, or fake email addresses are not permitted.');
+    }
     signingUpRef.current = true;
     try {
-      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
       await updateProfile(cred.user, { displayName: fullName.trim() });
       await sendEmailVerification(cred.user);
       await upsertUserProfile(
         {
           uid: cred.user.uid,
           fullName: fullName.trim(),
-          email: email.trim().toLowerCase(),
+          email: cleanEmail,
           phone: '',
           emailVerified: cred.user.emailVerified,
         },
@@ -323,7 +337,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signInWithEmail = async (email: string, password: string) => {
-    await signInWithEmailAndPassword(auth, email.trim(), password);
+    const cleanEmail = email.trim().toLowerCase();
+    if (!isValidRealEmail(cleanEmail)) {
+      throw new Error('Temporary, disposable, or fake email addresses are not permitted.');
+    }
+    await signInWithEmailAndPassword(auth, cleanEmail, password);
   };
 
   const signInWithGoogle = async () => {
@@ -351,7 +369,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const resetPassword = async (email: string) => {
-    await sendPasswordResetEmail(auth, email.trim());
+    const cleanEmail = email.trim().toLowerCase();
+    if (!isValidRealEmail(cleanEmail)) {
+      throw new Error('Temporary, disposable, or fake email addresses are not permitted.');
+    }
+    await sendPasswordResetEmail(auth, cleanEmail);
   };
 
   const changeUserPassword = async (currentPassword: string, newPassword: string) => {

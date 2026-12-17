@@ -4,6 +4,7 @@ import { useStore } from '../context/StoreContext';
 import { subscribeNewsletter } from '../lib/storeService';
 import { newsletterSchema } from '../utils/validation';
 import { sanitizeImageUrl } from '../utils/commerce';
+import { getSafeErrorMessage } from '../utils/security';
 import { BrandLogo } from './BrandLogo';
 
 export function Footer() {
@@ -29,7 +30,7 @@ export function Footer() {
       setConsent(false);
       notify('success', 'Subscribed to NEXA Store updates.');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to subscribe right now.');
+      setErrorMsg(getSafeErrorMessage(err, 'Unable to subscribe right now.'));
     } finally {
       setSubmitting(false);
     }

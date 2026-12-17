@@ -13,7 +13,8 @@ import {
   upsertUserProfile,
 } from '../lib/storeService';
 import { formatCurrencyINR } from '../utils/commerce';
-import { customerAddressSchema } from '../utils/validation';
+import { getSafeErrorMessage } from '../utils/security';
+import { customerAddressSchema, profileUpdateSchema } from '../utils/validation';
 import { ConfirmModal } from '../components/ConfirmModal';
 import type { Order, SavedAddress } from '../types/store';
 
@@ -24,6 +25,7 @@ export function AccountPage() {
     user,
     profile,
     isAdmin,
+    isOwner,
     authReady,
     logout,
     refreshProfile,
@@ -95,10 +97,49 @@ export function AccountPage() {
     );
   }
 
+  if (!user.emailVerified) {
+    return (
+      <main className="max-w-lg mx-auto px-4 py-16">
+        <div className="bg-white border border-zinc-200 rounded-xl p-8 space-y-5">
+          <h1 className="font-display text-2xl font-semibold text-zinc-900">
+            Verify your email to access your account
+          </h1>
+          <p className="text-sm text-zinc-600 leading-relaxed">
+            Your email (<span className="font-medium text-zinc-900">{user.email}</span>) is not verified yet. To keep profiles, addresses, and orders protected, account management unlocks after verification.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={() => void refreshUserSession()}
+              className="px-4 py-2.5 text-xs font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-800"
+            >
+              I Have Verified My Email
+            </button>
+            <button
+              type="button"
+              onClick={() => void sendVerification().then(() => notify('info', 'Verification email sent.'))}
+              className="px-4 py-2.5 text-xs font-medium border border-zinc-200 text-zinc-800 rounded-lg hover:bg-zinc-50"
+            >
+              Resend Verification Email
+            </button>
+            <button
+              type="button"
+              onClick={() => void logout().then(() => navigate('/'))}
+              className="px-4 py-2.5 text-xs font-medium border border-zinc-200 text-zinc-600 rounded-lg hover:bg-zinc-50"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (fullName.trim().length < 2) {
-      notify('error', 'Full name must be at least 2 characters.');
+    const parsed = profileUpdateSchema.safeParse({ fullName, phone });
+    if (!parsed.success) {
+      notify('error', parsed.error.issues[0]?.message || 'Check your profile fields.');
       return;
     }
     setSavingProfile(true);
@@ -106,9 +147,9 @@ export function AccountPage() {
       await upsertUserProfile(
         {
           uid: user.uid,
-          fullName: fullName.trim(),
+          fullName: parsed.data.fullName,
           email: user.email || '',
-          phone: phone.trim(),
+          phone: parsed.data.phone,
           emailVerified: user.emailVerified,
         },
         false,
@@ -116,7 +157,7 @@ export function AccountPage() {
       await refreshProfile();
       notify('success', 'Profile updated.');
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to update profile.');
+      notify('error', getSafeErrorMessage(err, 'Unable to update profile.'));
     } finally {
       setSavingProfile(false);
     }
@@ -137,7 +178,7 @@ export function AccountPage() {
       setShowAddrForm(false);
       notify('success', 'Address saved.');
     } catch (err) {
-      setAddrError(err instanceof Error ? err.message : 'Could not save address.');
+      setAddrError(getSafeErrorMessage(err, 'Could not save address.'));
     }
   };
 
@@ -147,7 +188,7 @@ export function AccountPage() {
       setAddresses((prev) => prev.filter((a) => a.addressId !== addressId));
       notify('success', 'Address deleted.');
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Could not delete address.');
+      notify('error', getSafeErrorMessage(err, 'Could not delete address.'));
     }
   };
 
@@ -155,8 +196,8 @@ export function AccountPage() {
     e.preventDefault();
     setPwError('');
     setPwMsg('');
-    if (newPw.length < 8) {
-      setPwError('New password must be at least 8 characters.');
+    if (newPw.length < 8 || !/[A-Z]/.test(newPw) || !/[0-9]/.test(newPw)) {
+      setPwError('New password must be at least 8 characters and include an uppercase letter and number.');
       return;
     }
     try {
@@ -166,9 +207,7 @@ export function AccountPage() {
       setPwMsg('Password updated successfully.');
     } catch (err) {
       setPwError(
-        err instanceof Error
-          ? err.message
-          : 'Could not update password. Verify your current password.',
+        getSafeErrorMessage(err, 'Could not update password. Verify your current password.'),
       );
     }
   };
@@ -180,7 +219,7 @@ export function AccountPage() {
       setDeleteModalOpen(false);
       notify('info', 'Account deletion request recorded.');
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Could not submit request.');
+      notify('error', getSafeErrorMessage(err, 'Could not submit request.'));
     }
   };
 
@@ -207,7 +246,7 @@ export function AccountPage() {
               to="/admin"
               className="px-4 py-2 text-xs font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700"
             >
-              Admin Dashboard
+              {isOwner ? 'Open Owner Workspace' : 'Open Operations Admin'}
             </Link>
           )}
           <button
@@ -221,25 +260,18 @@ export function AccountPage() {
         </div>
       </div>
 
-      {!user.emailVerified && (
-        <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm text-amber-900">
-          <span>Your email is not yet verified. Verify it to edit profile, save addresses, and place orders.</span>
-          <div className="flex gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => void refreshUserSession()}
-              className="px-3 py-1.5 text-xs font-medium bg-amber-900 text-white rounded-lg"
-            >
-              Refresh Status
-            </button>
-            <button
-              type="button"
-              onClick={() => void sendVerification().then(() => notify('info', 'Verification email sent.'))}
-              className="px-3 py-1.5 text-xs font-medium border border-amber-300 bg-white text-amber-900 rounded-lg"
-            >
-              Resend Email
-            </button>
-          </div>
+      {isAdmin && (
+        <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-blue-900">
+          <span>
+            You are viewing your personal customer account ({user.email}). Your{' '}
+            <strong>{isOwner ? 'Store Owner' : 'Operations Admin'}</strong> workspace is isolated separately on the Admin route.
+          </span>
+          <Link
+            to="/admin"
+            className="px-3.5 py-1.5 font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 shrink-0 self-start sm:self-auto"
+          >
+            Switch to {isOwner ? 'Owner Workspace' : 'Admin Workspace'}
+          </Link>
         </div>
       )}
 

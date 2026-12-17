@@ -1,14 +1,37 @@
 import { z } from 'zod';
+import {
+  isPlausiblePhone,
+  isPlausibleTextField,
+  isValidIndianPinCode,
+  isValidRealEmail,
+  validatePaymentReference,
+} from './security.ts';
 
 // Constants synchronized verbatim with firebase-blueprint.json
 export const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 export const SLUG_PATTERN = /^[a-z0-9-]+$/;
-export const PIN_PATTERN = /^[0-9]{4,12}$/;
+export const PIN_PATTERN = /^[1-8][0-9]{5}$/;
+
+export const realEmailSchema = z
+  .string()
+  .trim()
+  .email('Enter a valid email address')
+  .max(200)
+  .refine((val) => isValidRealEmail(val), {
+    message: 'Temporary, disposable, or fake email addresses are not permitted.',
+  });
 
 export const signUpSchema = z
   .object({
-    fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(120, 'Full name is too long'),
-    email: z.string().trim().email('Enter a valid email address').max(200),
+    fullName: z
+      .string()
+      .trim()
+      .min(2, 'Full name must be at least 2 characters')
+      .max(120, 'Full name is too long')
+      .refine((val) => isPlausibleTextField(val, { minLength: 2, maxLength: 120 }), {
+        message: 'Enter your real full name',
+      }),
+    email: realEmailSchema,
     password: z
       .string()
       .min(8, 'Password must be at least 8 characters')
@@ -26,28 +49,102 @@ export const signUpSchema = z
   });
 
 export const signInSchema = z.object({
-  email: z.string().trim().email('Enter a valid email address').max(200),
+  email: realEmailSchema,
   password: z.string().min(1, 'Password is required').max(128),
+});
+
+export const profileUpdateSchema = z.object({
+  fullName: z
+    .string()
+    .trim()
+    .min(2, 'Full name must be at least 2 characters')
+    .max(120)
+    .refine((val) => isPlausibleTextField(val, { minLength: 2, maxLength: 120 }), {
+      message: 'Enter a valid full name',
+    }),
+  phone: z
+    .string()
+    .trim()
+    .max(20)
+    .refine((val) => val === '' || isPlausiblePhone(val), {
+      message: 'Enter a valid 10-digit mobile phone number',
+    }),
 });
 
 export const customerAddressSchema = z.object({
   label: z.string().trim().max(40).optional(),
-  fullName: z.string().trim().min(2, 'Recipient name is required').max(120),
-  email: z.string().trim().email('Valid email is required').max(200),
+  fullName: z
+    .string()
+    .trim()
+    .min(2, 'Recipient name is required')
+    .max(120)
+    .refine((val) => isPlausibleTextField(val, { minLength: 2, maxLength: 120 }), {
+      message: 'Enter a valid recipient name',
+    }),
+  email: realEmailSchema,
   phone: z
     .string()
     .trim()
-    .min(7, 'Valid phone number is required')
+    .min(10, 'Enter a valid 10-digit mobile phone number')
     .max(20, 'Phone number is too long')
-    .regex(/^[+0-9\s\-()]{7,20}$/, 'Enter a valid phone number'),
-  addressLine1: z.string().trim().min(3, 'Street address is required').max(240),
+    .refine((val) => isPlausiblePhone(val), {
+      message: 'Enter a real 10-digit Indian mobile number (e.g. +91 98XXXXXX10)',
+    }),
+  addressLine1: z
+    .string()
+    .trim()
+    .min(8, 'Enter a complete street address (at least 8 characters)')
+    .max(240)
+    .refine((val) => isPlausibleTextField(val, { minLength: 8, maxLength: 240 }), {
+      message: 'Enter a real house/flat number and street address',
+    }),
   apartment: z.string().trim().max(120).optional(),
-  area: z.string().trim().min(2, 'Area / locality is required').max(120),
-  city: z.string().trim().min(2, 'City is required').max(80),
-  state: z.string().trim().min(2, 'State is required').max(80),
-  pinCode: z.string().trim().regex(PIN_PATTERN, 'Enter a valid 4–12 digit PIN code'),
+  area: z
+    .string()
+    .trim()
+    .min(2, 'Area / locality is required')
+    .max(120)
+    .refine((val) => isPlausibleTextField(val, { minLength: 2, maxLength: 120 }), {
+      message: 'Enter a valid area or locality',
+    }),
+  city: z
+    .string()
+    .trim()
+    .min(2, 'City is required')
+    .max(80)
+    .refine((val) => isPlausibleTextField(val, { minLength: 2, maxLength: 80 }), {
+      message: 'Enter a valid city name',
+    }),
+  state: z
+    .string()
+    .trim()
+    .min(2, 'State is required')
+    .max(80)
+    .refine((val) => isPlausibleTextField(val, { minLength: 2, maxLength: 80 }), {
+      message: 'Enter a valid state name',
+    }),
+  pinCode: z
+    .string()
+    .trim()
+    .regex(PIN_PATTERN, 'Enter a valid 6-digit Indian PIN code')
+    .refine((val) => isValidIndianPinCode(val), {
+      message: 'Enter a genuine 6-digit delivery PIN code',
+    }),
   instructions: z.string().trim().max(300).optional(),
 });
+
+export const paymentReferenceSchema = z
+  .string()
+  .trim()
+  .superRefine((val, ctx) => {
+    const res = validatePaymentReference(val);
+    if (!res.valid) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: res.reason || 'Enter a valid UPI UTR or bank transaction ID',
+      });
+    }
+  });
 
 export const categorySchema = z.object({
   name: z.string().trim().min(2, 'Category name must be at least 2 characters').max(80),
@@ -83,14 +180,21 @@ export const productSchema = z.object({
 });
 
 export const contactFormSchema = z.object({
-  name: z.string().trim().min(2, 'Name is required').max(120),
-  email: z.string().trim().email('Valid email is required').max(200),
+  name: z
+    .string()
+    .trim()
+    .min(2, 'Name is required')
+    .max(120)
+    .refine((val) => isPlausibleTextField(val, { minLength: 2, maxLength: 120 }), {
+      message: 'Enter a valid name',
+    }),
+  email: realEmailSchema,
   subject: z.string().trim().min(2, 'Subject is required').max(160),
   message: z.string().trim().min(5, 'Message must be at least 5 characters').max(2500),
 });
 
 export const newsletterSchema = z.object({
-  email: z.string().trim().email('Enter a valid email address').max(200),
+  email: realEmailSchema,
   consentAccepted: z.literal(true, {
     message: 'Please confirm newsletter consent',
   }),

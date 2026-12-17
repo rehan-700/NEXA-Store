@@ -6,7 +6,7 @@ import { useStore } from '../context/StoreContext';
 import { BrandLogo } from './BrandLogo';
 
 export function Navbar() {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, isOwner } = useAuth();
   const {
     settings,
     cartCount,
@@ -78,7 +78,7 @@ export function Navbar() {
           </NavLink>
           {isAdmin && (
             <NavLink to="/admin" className={navLinkClass}>
-              Admin
+              {isOwner ? 'Owner Workspace' : 'Admin Workspace'}
             </NavLink>
           )}
         </nav>
@@ -128,7 +128,9 @@ export function Navbar() {
             { label: 'About Us', to: '/about' },
             { label: 'Contact Us', to: '/contact' },
             { label: user ? 'My Account' : 'Sign In / Register', to: user ? '/account' : '/auth' },
-            ...(isAdmin ? [{ label: 'Admin Dashboard', to: '/admin' }] : []),
+            ...(isAdmin
+              ? [{ label: isOwner ? 'Owner Workspace' : 'Admin Workspace', to: '/admin' }]
+              : []),
           ].map((item) => (
             <Link
               key={item.to}

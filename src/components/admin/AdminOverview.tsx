@@ -3,6 +3,7 @@ import { Database, ExternalLink } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { getMillis, seedSampleCatalogByAdmin } from '../../lib/storeService';
 import { formatCurrencyINR } from '../../utils/commerce';
+import { getSafeErrorMessage } from '../../utils/security';
 import type { Order, Product, UserProfile } from '../../types/store';
 
 interface AdminOverviewProps {
@@ -55,7 +56,7 @@ export function AdminOverview({
         `Added ${res.categoriesAdded} categories and ${res.productsAdded} products to Firestore.`,
       );
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to seed sample catalog.');
+      notify('error', getSafeErrorMessage(err, 'Unable to seed sample catalog.'));
     } finally {
       setSeeding(false);
     }

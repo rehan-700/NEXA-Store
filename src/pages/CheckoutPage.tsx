@@ -21,7 +21,8 @@ import {
   saveCustomerAddress,
 } from '../lib/storeService';
 import { calculateOrderTotals, formatCurrencyINR, sanitizeImageUrl } from '../utils/commerce';
-import { customerAddressSchema } from '../utils/validation';
+import { getSafeErrorMessage } from '../utils/security';
+import { customerAddressSchema, paymentReferenceSchema } from '../utils/validation';
 import type { CustomerDetails, OrderItemSnapshot, PaymentMethod, SavedAddress } from '../types/store';
 
 export function CheckoutPage() {
@@ -274,9 +275,15 @@ export function CheckoutPage() {
     }
 
     const trimmedRef = paymentReference.trim();
-    if (paymentMethod === 'upi_qr' && trimmedRef.length < 4) {
-      setFieldError('Enter your UPI / Paytm transaction ID or UTR number (at least 4 characters) after completing payment.');
-      return;
+    if (paymentMethod === 'upi_qr') {
+      const parsedRef = paymentReferenceSchema.safeParse(trimmedRef);
+      if (!parsedRef.success) {
+        setFieldError(
+          parsedRef.error.issues[0]?.message ||
+            'Enter a valid 10–64 character UPI UTR or bank transaction ID.',
+        );
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -346,10 +353,10 @@ export function CheckoutPage() {
 
       await clearCart();
       await refreshCatalog();
-      notify('success', `Order ${resolvedOrder.orderId} placed successfully.`);
+      notify('success', `Order ${resolvedOrder.orderId} submitted.`);
       navigate(`/order-confirmation/${resolvedOrder.orderId}`, { replace: true });
     } catch (err) {
-      setFieldError(err instanceof Error ? err.message : 'Unable to place order.');
+      setFieldError(getSafeErrorMessage(err, 'Unable to place order.'));
       setSubmitting(false);
     }
   };

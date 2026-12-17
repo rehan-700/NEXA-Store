@@ -8,6 +8,7 @@ import {
   canTransitionOrderStatus,
   formatCurrencyINR,
 } from '../../utils/commerce';
+import { getSafeErrorMessage } from '../../utils/security';
 import type { Order, OrderStatus, PaymentStatus } from '../../types/store';
 
 interface AdminOrdersProps {
@@ -66,6 +67,25 @@ export function AdminOrders({ orders, initialSelectedOrderId, onReload }: AdminO
       return;
     }
 
+    const fulfillmentStatuses: OrderStatus[] = [
+      'Confirmed',
+      'Processing',
+      'Shipped',
+      'Out for Delivery',
+      'Delivered',
+    ];
+    if (
+      selectedOrder.paymentMethod === 'upi_qr' &&
+      fulfillmentStatuses.includes(nextStatus) &&
+      nextPaymentStatus !== 'paid'
+    ) {
+      notify(
+        'error',
+        'Verify the UPI / Paytm UTR in your bank first and set Payment Status to Paid before confirming or shipping this order.',
+      );
+      return;
+    }
+
     setSaving(true);
     try {
       const history = [...(selectedOrder.statusHistory || [])];
@@ -107,7 +127,7 @@ export function AdminOrders({ orders, initialSelectedOrderId, onReload }: AdminO
       setSelectedOrder(null);
       notify('success', `Order ${selectedOrder.orderId} updated.`);
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to update order.');
+      notify('error', getSafeErrorMessage(err, 'Unable to update order.'));
     } finally {
       setSaving(false);
     }
@@ -184,7 +204,26 @@ export function AdminOrders({ orders, initialSelectedOrderId, onReload }: AdminO
                       <span className="capitalize">
                         {ord.paymentMethod === 'cod' ? 'COD' : ord.paymentMethodLabel || 'UPI / QR'}
                       </span>{' '}
-                      · <span className="capitalize">{ord.paymentStatus.replace(/_/g, ' ')}</span>
+                      ·{' '}
+                      <span
+                        className={`font-medium ${
+                          ord.paymentStatus === 'paid'
+                            ? 'text-emerald-700'
+                            : ord.paymentStatus === 'pending_verification'
+                              ? 'text-amber-700'
+                              : ord.paymentStatus === 'failed'
+                                ? 'text-red-600'
+                                : 'text-zinc-700'
+                        }`}
+                      >
+                        {ord.paymentStatus === 'paid'
+                          ? 'Verified Paid'
+                          : ord.paymentStatus === 'pending_verification'
+                            ? 'Verify UTR Pending'
+                            : ord.paymentStatus === 'cod_pending'
+                              ? 'Unpaid COD'
+                              : ord.paymentStatus.replace(/_/g, ' ')}
+                      </span>
                       {ord.paymentReference && (
                         <span className="block font-mono text-[11px] text-zinc-500">
                           Ref: {ord.paymentReference}
@@ -272,6 +311,12 @@ export function AdminOrders({ orders, initialSelectedOrderId, onReload }: AdminO
                     UTR / Ref: {selectedOrder.paymentReference}
                   </p>
                 )}
+                {selectedOrder.paymentMethod === 'upi_qr' &&
+                  selectedOrder.paymentStatus === 'pending_verification' && (
+                    <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-1">
+                      Unverified UTR: Confirm this reference in your bank/UPI app before marking Paid.
+                    </p>
+                  )}
               </div>
             </div>
 

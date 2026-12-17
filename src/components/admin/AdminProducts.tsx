@@ -3,6 +3,7 @@ import { Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { deleteAdminProduct, saveAdminProduct, uploadStoreImage } from '../../lib/storeService';
 import { formatCurrencyINR, sanitizeImageUrl, slugify } from '../../utils/commerce';
+import { getSafeErrorMessage } from '../../utils/security';
 import { productSchema } from '../../utils/validation';
 import { ConfirmModal } from '../ConfirmModal';
 import type { Category, Product, ProductVariation } from '../../types/store';
@@ -87,7 +88,7 @@ export function AdminProducts({ products, categories, onReload }: AdminProductsP
       setImages((prev) => [...prev, ...uploadedUrls].slice(0, 8));
       notify('success', `Uploaded ${uploadedUrls.length} image(s).`);
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Image upload failed.');
+      notify('error', getSafeErrorMessage(err, 'Image upload failed.'));
     } finally {
       setUploading(false);
     }
@@ -161,7 +162,7 @@ export function AdminProducts({ products, categories, onReload }: AdminProductsP
       setShowForm(false);
       notify('success', editingId ? 'Product updated.' : 'Product created.');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to save product.');
+      setErrorMsg(getSafeErrorMessage(err, 'Unable to save product.'));
     } finally {
       setSaving(false);
     }
@@ -173,7 +174,7 @@ export function AdminProducts({ products, categories, onReload }: AdminProductsP
       await Promise.all([onReload(), refreshCatalog()]);
       notify('success', p.isActive ? `${p.name} unpublished.` : `${p.name} published.`);
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Status update failed.');
+      notify('error', getSafeErrorMessage(err, 'Status update failed.'));
     }
   };
 
@@ -184,7 +185,7 @@ export function AdminProducts({ products, categories, onReload }: AdminProductsP
       await Promise.all([onReload(), refreshCatalog()]);
       notify('success', 'Product deleted.');
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to delete product.');
+      notify('error', getSafeErrorMessage(err, 'Unable to delete product.'));
     } finally {
       setDeleteTarget(null);
     }

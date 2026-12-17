@@ -6,6 +6,7 @@ import { useStore } from '../../context/StoreContext';
 import { db } from '../../lib/firebase';
 import { getMillis, promoteCustomerToAdmin } from '../../lib/storeService';
 import { formatCurrencyINR } from '../../utils/commerce';
+import { getSafeErrorMessage } from '../../utils/security';
 import type { AdminAuditLog, AdminUser, ContactMessage, Order, UserProfile } from '../../types/store';
 
 interface AdminCustomersAndLogsProps {
@@ -13,6 +14,7 @@ interface AdminCustomersAndLogsProps {
   orders: Order[];
   messages: ContactMessage[];
   auditLogs: AdminAuditLog[];
+  showLogs?: boolean;
   onReload: () => Promise<void>;
 }
 
@@ -20,11 +22,13 @@ export function AdminCustomers({
   customers,
   orders,
   adminUsers,
+  canPromote = false,
   onReload,
 }: {
   customers: UserProfile[];
   orders: Order[];
   adminUsers: AdminUser[];
+  canPromote?: boolean;
   onReload: () => Promise<void>;
 }) {
   const { user } = useAuth();
@@ -68,7 +72,7 @@ export function AdminCustomers({
         `${cust.email} is now an ${role === 'owner' ? 'Owner' : 'Admin'}. Their signed-in customer session switches to admin automatically.`,
       );
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Unable to promote customer.');
+      notify('error', getSafeErrorMessage(err, 'Unable to promote customer.'));
     } finally {
       setPromotingRole(null);
     }
@@ -84,7 +88,9 @@ export function AdminCustomers({
             Customers ({filtered.length})
           </h2>
           <p className="text-xs text-zinc-500 mt-0.5">
-            Select any signed-in customer to inspect orders or promote them to Store Admin / Owner.
+            {canPromote
+              ? 'Select any signed-in customer to inspect orders or promote them to Store Admin / Owner.'
+              : 'Select any customer to inspect contact details and order history.'}
           </p>
         </div>
         <input
@@ -166,54 +172,56 @@ export function AdminCustomers({
                 </p>
               </div>
 
-              {/* Direct Customer -> Admin Promotion */}
-              <div className="pt-3 border-t border-zinc-200 space-y-2.5">
-                <p className="text-xs font-semibold text-zinc-800">Role &amp; Admin Access</p>
-                {selectedRole ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-blue-50/50 border border-blue-200/70 rounded-lg">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-800 capitalize">
-                      <UserCheck className="w-3.5 h-3.5" />
-                      Active {selectedRole}
-                    </span>
-                    {selectedRole === 'admin' && (
-                      <button
-                        type="button"
-                        disabled={promotingRole !== null}
-                        onClick={() => void handlePromote(selectedCustomer, 'owner')}
-                        className="px-2.5 py-1 text-xs font-medium bg-white border border-zinc-200 rounded-md hover:bg-zinc-50"
-                      >
-                        Upgrade to Owner
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    <p className="text-xs text-zinc-500">
-                      Granting admin access immediately switches this customer&apos;s session to the Admin Dashboard.
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        disabled={promotingRole !== null}
-                        onClick={() => void handlePromote(selectedCustomer, 'admin')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 disabled:opacity-60"
-                      >
-                        <Shield className="w-3.5 h-3.5" />
-                        <span>{promotingRole === 'admin' ? 'Promoting...' : 'Make Admin'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={promotingRole !== null}
-                        onClick={() => void handlePromote(selectedCustomer, 'owner')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-zinc-200 text-zinc-800 rounded-lg hover:bg-zinc-50 disabled:opacity-60"
-                      >
-                        <Crown className="w-3.5 h-3.5 text-blue-600" />
-                        <span>{promotingRole === 'owner' ? 'Promoting...' : 'Make Owner'}</span>
-                      </button>
+              {/* Direct Customer -> Admin Promotion (Owner Only) */}
+              {canPromote && (
+                <div className="pt-3 border-t border-zinc-200 space-y-2.5">
+                  <p className="text-xs font-semibold text-zinc-800">Role &amp; Admin Access</p>
+                  {selectedRole ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-blue-50/50 border border-blue-200/70 rounded-lg">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-800 capitalize">
+                        <UserCheck className="w-3.5 h-3.5" />
+                        Active {selectedRole}
+                      </span>
+                      {selectedRole === 'admin' && (
+                        <button
+                          type="button"
+                          disabled={promotingRole !== null}
+                          onClick={() => void handlePromote(selectedCustomer, 'owner')}
+                          className="px-2.5 py-1 text-xs font-medium bg-white border border-zinc-200 rounded-md hover:bg-zinc-50"
+                        >
+                          Upgrade to Owner
+                        </button>
+                      )}
                     </div>
-                  </div>
-                )}
-              </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <p className="text-xs text-zinc-500">
+                        Granting admin access switches this customer&apos;s account to their Admin Workspace screen.
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={promotingRole !== null}
+                          onClick={() => void handlePromote(selectedCustomer, 'admin')}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 disabled:opacity-60"
+                        >
+                          <Shield className="w-3.5 h-3.5" />
+                          <span>{promotingRole === 'admin' ? 'Promoting...' : 'Make Admin'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={promotingRole !== null}
+                          onClick={() => void handlePromote(selectedCustomer, 'owner')}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-zinc-200 text-zinc-800 rounded-lg hover:bg-zinc-50 disabled:opacity-60"
+                        >
+                          <Crown className="w-3.5 h-3.5 text-blue-600" />
+                          <span>{promotingRole === 'owner' ? 'Promoting...' : 'Make Owner'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="pt-3 border-t border-zinc-200">
                 <p className="text-xs font-semibold text-zinc-800 mb-2">
@@ -248,8 +256,9 @@ export function AdminCustomers({
 export function AdminLogsAndInbox({
   messages,
   auditLogs,
+  showLogs = true,
   onReload,
-}: Pick<AdminCustomersAndLogsProps, 'messages' | 'auditLogs' | 'onReload'>) {
+}: Pick<AdminCustomersAndLogsProps, 'messages' | 'auditLogs' | 'showLogs' | 'onReload'>) {
   const handleUpdateMessageStatus = async (
     msgId: string,
     status: ContactMessage['status'],
@@ -296,45 +305,47 @@ export function AdminLogsAndInbox({
         )}
       </section>
 
-      <section className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-zinc-200">
-          <h2 className="font-display text-base font-semibold text-zinc-900">
-            Admin Audit Logs ({auditLogs.length})
-          </h2>
-        </div>
-        {auditLogs.length === 0 ? (
-          <div className="p-6 text-sm text-zinc-500 text-center">No audit entries recorded yet.</div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-zinc-50 text-zinc-500 border-b border-zinc-200">
-                <tr>
-                  <th className="px-5 py-3 font-medium">Timestamp</th>
-                  <th className="px-5 py-3 font-medium">Admin</th>
-                  <th className="px-5 py-3 font-medium">Action</th>
-                  <th className="px-5 py-3 font-medium">Target</th>
-                  <th className="px-5 py-3 font-medium">Details</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-200">
-                {auditLogs.map((log) => (
-                  <tr key={log.logId}>
-                    <td className="px-5 py-3 text-zinc-500 tabular-nums whitespace-nowrap">
-                      {getMillis(log.timestamp)
-                        ? new Date(getMillis(log.timestamp)).toLocaleString('en-IN')
-                        : '—'}
-                    </td>
-                    <td className="px-5 py-3 text-zinc-700">{log.adminEmail}</td>
-                    <td className="px-5 py-3 font-mono font-medium text-zinc-900">{log.action}</td>
-                    <td className="px-5 py-3 font-mono text-zinc-600">{log.target}</td>
-                    <td className="px-5 py-3 text-zinc-600">{log.details || '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      {showLogs && (
+        <section className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-zinc-200">
+            <h2 className="font-display text-base font-semibold text-zinc-900">
+              Admin Audit Logs ({auditLogs.length})
+            </h2>
           </div>
-        )}
-      </section>
+          {auditLogs.length === 0 ? (
+            <div className="p-6 text-sm text-zinc-500 text-center">No audit entries recorded yet.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-zinc-50 text-zinc-500 border-b border-zinc-200">
+                  <tr>
+                    <th className="px-5 py-3 font-medium">Timestamp</th>
+                    <th className="px-5 py-3 font-medium">Admin</th>
+                    <th className="px-5 py-3 font-medium">Action</th>
+                    <th className="px-5 py-3 font-medium">Target</th>
+                    <th className="px-5 py-3 font-medium">Details</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-200">
+                  {auditLogs.map((log) => (
+                    <tr key={log.logId}>
+                      <td className="px-5 py-3 text-zinc-500 tabular-nums whitespace-nowrap">
+                        {getMillis(log.timestamp)
+                          ? new Date(getMillis(log.timestamp)).toLocaleString('en-IN')
+                          : '—'}
+                      </td>
+                      <td className="px-5 py-3 text-zinc-700">{log.adminEmail}</td>
+                      <td className="px-5 py-3 font-mono font-medium text-zinc-900">{log.action}</td>
+                      <td className="px-5 py-3 font-mono text-zinc-600">{log.target}</td>
+                      <td className="px-5 py-3 text-zinc-600">{log.details || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }
