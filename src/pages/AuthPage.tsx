@@ -28,7 +28,7 @@ export function AuthPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const explicitFrom = (location.state as { from?: string } | null)?.from;
-  const redirectTo = explicitFrom || (isAdmin ? '/admin' : '/account');
+  const redirectTo = isAdmin ? '/admin' : explicitFrom || '/account';
 
   const [mode, setMode] = useState<AuthMode>('signin');
   const [fullName, setFullName] = useState('');

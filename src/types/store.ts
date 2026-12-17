@@ -27,6 +27,9 @@ export interface ProductVariation {
 
 export interface Product {
   productId: string;
+  sellerUid?: string;
+  sellerEmail?: string;
+  sellerName?: string;
   name: string;
   slug: string;
   description: string;
@@ -47,6 +50,7 @@ export interface Product {
 
 export interface Category {
   categoryId: string;
+  createdByUid?: string;
   name: string;
   slug: string;
   description?: string;
@@ -59,6 +63,9 @@ export interface Category {
 
 export interface CartItem {
   productId: string;
+  sellerUid?: string;
+  sellerEmail?: string;
+  sellerName?: string;
   name: string;
   price: number;
   originalPrice?: number;
@@ -92,6 +99,7 @@ export interface SavedAddress extends CustomerDetails {
 
 export interface OrderItemSnapshot {
   productId: string;
+  sellerUid?: string;
   name: string;
   slug: string;
   image: string;
@@ -111,6 +119,9 @@ export interface OrderStatusHistoryEntry {
 export interface Order {
   orderId: string;
   userId: string;
+  sellerUid?: string;
+  sellerEmail?: string;
+  sellerName?: string;
   customerDetails: CustomerDetails;
   itemsSnapshot: OrderItemSnapshot[];
   subtotal: number;
@@ -147,6 +158,12 @@ export interface OnlinePaymentSettings {
   accountName: string;
   qrCodeImage: string;
   instructions: string;
+}
+
+export interface AdminPaymentProfile extends OnlinePaymentSettings {
+  adminUid: string;
+  adminEmail: string;
+  updatedAt?: unknown;
 }
 
 export interface HomepageSettings {

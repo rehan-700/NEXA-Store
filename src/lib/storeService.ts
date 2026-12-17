@@ -22,6 +22,7 @@ import { calculateOrderTotals, roundCurrency } from '../utils/commerce';
 import type {
   AdminAuditLog,
   AdminInvite,
+  AdminPaymentProfile,
   AdminUser,
   CartItem,
   Category,
@@ -159,7 +160,7 @@ async function compressToCompactDataUrl(file: File): Promise<string> {
 }
 
 export async function uploadStoreImage(
-  folder: 'products' | 'categories' | 'store',
+  folder: 'products' | 'categories' | 'store' | 'payment-qr',
   entityId: string,
   file: File,
 ): Promise<string> {
@@ -173,7 +174,13 @@ export async function uploadStoreImage(
     .replace(/[^a-z0-9_-]+/g, '-')
     .slice(0, 60);
   const fileName = `${safeBase || 'asset'}-${Date.now()}.webp`;
-  const storagePath = folder === 'store' ? `store/${fileName}` : `${folder}/${entityId}/${fileName}`;
+  const safeEntity = entityId.replace(/[^a-zA-Z0-9_-]+/g, '').slice(0, 80) || 'asset';
+  const storagePath =
+    folder === 'store'
+      ? `store/${fileName}`
+      : folder === 'payment-qr'
+        ? `store/qr-${safeEntity}-${fileName}`
+        : `${folder}/${safeEntity}/${fileName}`;
   const storageRef = ref(storage, storagePath);
 
   try {
@@ -446,6 +453,9 @@ export async function computeAuthoritativeOrderFromFirestore(
   items: { productId: string; quantity: number; selectedVariations?: Record<string, string> }[],
 ): Promise<{
   orderId: string;
+  sellerUid: string;
+  sellerEmail: string;
+  sellerName?: string;
   itemsSnapshot: OrderItemSnapshot[];
   subtotal: number;
   shipping: number;
@@ -454,6 +464,9 @@ export async function computeAuthoritativeOrderFromFirestore(
 }> {
   const liveSettings = await fetchStoreSettings();
   const itemsSnapshot: OrderItemSnapshot[] = [];
+  let orderSellerUid = '';
+  let orderSellerEmail = '';
+  let orderSellerName = '';
 
   for (const item of items) {
     const prodSnap = await getDoc(doc(db, 'products', item.productId));
@@ -464,6 +477,20 @@ export async function computeAuthoritativeOrderFromFirestore(
     if (prod.isActive !== true) {
       throw new Error(`${prod.name || item.productId} is currently unavailable.`);
     }
+    const itemSellerUid = (prod.sellerUid || '').trim() || 'legacy_store';
+    const itemSellerEmail = (prod.sellerEmail || '').trim().toLowerCase() || 'khanrehanmd.780@gmail.com';
+    const itemSellerName = (prod.sellerName || '').trim() || 'NEXA Store';
+
+    if (!orderSellerUid) {
+      orderSellerUid = itemSellerUid;
+      orderSellerEmail = itemSellerEmail;
+      orderSellerName = itemSellerName;
+    } else if (orderSellerUid !== itemSellerUid) {
+      throw new Error(
+        'Products from different sellers must be checked out separately. Remove items from other sellers to continue.',
+      );
+    }
+
     const availableStock = Number(prod.stock ?? 0);
     if (availableStock < item.quantity) {
       throw new Error(`Insufficient stock for ${prod.name || item.productId} (available: ${availableStock}).`);
@@ -474,6 +501,7 @@ export async function computeAuthoritativeOrderFromFirestore(
     }
     itemsSnapshot.push({
       productId: item.productId,
+      sellerUid: itemSellerUid,
       name: prod.name,
       slug: prod.slug || item.productId,
       image: (prod.images && prod.images[0]) || '',
@@ -494,6 +522,9 @@ export async function computeAuthoritativeOrderFromFirestore(
 
   return {
     orderId: `NX-${Date.now()}-${hexSuffix}`,
+    sellerUid: orderSellerUid,
+    sellerEmail: orderSellerEmail,
+    sellerName: orderSellerName,
     itemsSnapshot,
     subtotal: totals.subtotal,
     shipping: totals.shipping,
@@ -506,6 +537,9 @@ export async function computeAuthoritativeOrderFromFirestore(
 export async function placeVerifiedOrderInFirestore(params: {
   orderId: string;
   userId: string;
+  sellerUid: string;
+  sellerEmail: string;
+  sellerName?: string;
   customerDetails: CustomerDetails;
   itemsSnapshot: OrderItemSnapshot[];
   subtotal: number;
@@ -538,6 +572,9 @@ export async function placeVerifiedOrderInFirestore(params: {
   const orderDoc = {
     orderId: params.orderId,
     userId: params.userId,
+    sellerUid: params.sellerUid,
+    sellerEmail: params.sellerEmail,
+    ...(params.sellerName ? { sellerName: params.sellerName.slice(0, 120) } : {}),
     customerDetails: cleanCustomer,
     itemsSnapshot: params.itemsSnapshot,
     subtotal: params.subtotal,
@@ -668,12 +705,27 @@ export async function recordAdminAuditLog(action: string, target: string, detail
   }
 }
 
-export async function fetchAllAdminProducts(): Promise<Product[]> {
+export async function fetchAllAdminProducts(
+  sellerUid?: string,
+  includeLegacyUnowned = false,
+): Promise<Product[]> {
   const path = 'products';
+  const currentUid = sellerUid || auth.currentUser?.uid || '';
+  if (!currentUid) return [];
   try {
-    const q = query(collection(db, path), limit(150));
+    if (includeLegacyUnowned) {
+      const q = query(collection(db, path), limit(150));
+      const snap = await getDocs(q);
+      return snap.docs
+        .map((d) => d.data() as Product)
+        .filter((p) => !p.sellerUid || p.sellerUid === currentUid)
+        .sort((a, b) => getMillis(b.createdAt) - getMillis(a.createdAt));
+    }
+    const q = query(collection(db, path), where('sellerUid', '==', currentUid), limit(150));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as Product);
+    return snap.docs
+      .map((d) => d.data() as Product)
+      .sort((a, b) => getMillis(b.createdAt) - getMillis(a.createdAt));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -692,12 +744,27 @@ export async function fetchAllAdminCategories(): Promise<Category[]> {
   }
 }
 
-export async function fetchAllAdminOrders(): Promise<Order[]> {
+export async function fetchAllAdminOrders(
+  sellerUid?: string,
+  includeLegacyUnowned = false,
+): Promise<Order[]> {
   const path = 'orders';
+  const currentUid = sellerUid || auth.currentUser?.uid || '';
+  if (!currentUid) return [];
   try {
-    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(150));
+    if (includeLegacyUnowned) {
+      const q = query(collection(db, path), limit(150));
+      const snap = await getDocs(q);
+      return snap.docs
+        .map((d) => d.data() as Order)
+        .filter((o) => !o.sellerUid || o.sellerUid === currentUid)
+        .sort((a, b) => getMillis(b.createdAt) - getMillis(a.createdAt));
+    }
+    const q = query(collection(db, path), where('sellerUid', '==', currentUid), limit(150));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as Order);
+    return snap.docs
+      .map((d) => d.data() as Order)
+      .sort((a, b) => getMillis(b.createdAt) - getMillis(a.createdAt));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -736,16 +803,53 @@ export async function fetchAdminContactMessages(): Promise<ContactMessage[]> {
   }
 }
 
+export async function fetchAdminPaymentProfile(adminUid: string): Promise<AdminPaymentProfile | null> {
+  if (!adminUid || adminUid === 'legacy_store') return null;
+  const path = `adminPaymentProfiles/${adminUid}`;
+  try {
+    const snap = await getDoc(doc(db, 'adminPaymentProfiles', adminUid));
+    return snap.exists() ? (snap.data() as AdminPaymentProfile) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveAdminPaymentProfile(
+  adminUid: string,
+  adminEmail: string,
+  payload: Omit<AdminPaymentProfile, 'adminUid' | 'adminEmail' | 'updatedAt'>,
+) {
+  const path = `adminPaymentProfiles/${adminUid}`;
+  try {
+    await setDoc(doc(db, 'adminPaymentProfiles', adminUid), {
+      adminUid,
+      adminEmail: adminEmail.trim().toLowerCase(),
+      enabled: Boolean(payload.enabled),
+      methodLabel: payload.methodLabel.trim().slice(0, 80),
+      accountName: payload.accountName.trim().slice(0, 120),
+      upiId: payload.upiId.trim().slice(0, 120),
+      qrCodeImage: payload.qrCodeImage.trim().slice(0, 250000),
+      instructions: payload.instructions.trim().slice(0, 1000),
+      updatedAt: serverTimestamp(),
+    });
+    await recordAdminAuditLog('UPDATE_PAYMENT_PROFILE', path, payload.methodLabel);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function saveAdminCategory(
   category: Omit<Category, 'createdAt' | 'updatedAt'>,
   isNew: boolean,
 ) {
   const path = `categories/${category.categoryId}`;
+  const currentUser = auth.currentUser;
   try {
     const refDoc = doc(db, 'categories', category.categoryId);
     if (isNew) {
       await setDoc(refDoc, {
         ...category,
+        ...(currentUser ? { createdByUid: currentUser.uid } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -781,17 +885,34 @@ export async function saveAdminProduct(
   isNew: boolean,
 ) {
   const path = `products/${product.productId}`;
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Authentication required to manage products.');
+  }
+  const ownerEmail = (currentUser.email || '').trim().toLowerCase();
+  const ownerName = (currentUser.displayName || '').trim() || ownerEmail;
+
   try {
     const refDoc = doc(db, 'products', product.productId);
     if (isNew) {
       await setDoc(refDoc, {
         ...product,
+        sellerUid: currentUser.uid,
+        sellerEmail: ownerEmail,
+        sellerName: ownerName.slice(0, 120),
         salesCount: product.salesCount ?? 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     } else {
       await updateDoc(refDoc, {
+        ...(product.sellerUid
+          ? {}
+          : {
+              sellerUid: currentUser.uid,
+              sellerEmail: ownerEmail,
+              sellerName: ownerName.slice(0, 120),
+            }),
         name: product.name,
         slug: product.slug,
         description: product.description,
@@ -812,6 +933,29 @@ export async function saveAdminProduct(
     await recordAdminAuditLog(isNew ? 'CREATE_PRODUCT' : 'UPDATE_PRODUCT', product.productId, product.name);
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function claimLegacyProductsForOwner(legacyProducts: Product[]) {
+  const currentUser = auth.currentUser;
+  if (!currentUser || legacyProducts.length === 0) return;
+  const ownerEmail = (currentUser.email || '').trim().toLowerCase();
+  const ownerName = (currentUser.displayName || '').trim() || ownerEmail;
+  const batch = writeBatch(db);
+  for (const prod of legacyProducts) {
+    if (!prod.sellerUid) {
+      batch.update(doc(db, 'products', prod.productId), {
+        sellerUid: currentUser.uid,
+        sellerEmail: ownerEmail,
+        sellerName: ownerName.slice(0, 120),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'products');
   }
 }
 
@@ -1113,10 +1257,18 @@ export async function claimOwnerAdminDoc(
 
 // Explicit admin-only action to seed initial starter catalog (never auto-runs on mount)
 export async function seedSampleCatalogByAdmin(): Promise<{ categoriesAdded: number; productsAdded: number }> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Authentication required to initialize catalog.');
+  }
+  const ownerEmail = (currentUser.email || '').trim().toLowerCase();
+  const ownerName = (currentUser.displayName || '').trim() || ownerEmail;
+
   const batch = writeBatch(db);
   for (const cat of SAMPLE_SEED_CATEGORIES) {
     batch.set(doc(db, 'categories', cat.categoryId), {
       ...cat,
+      createdByUid: currentUser.uid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1124,6 +1276,9 @@ export async function seedSampleCatalogByAdmin(): Promise<{ categoriesAdded: num
   for (const prod of SAMPLE_SEED_PRODUCTS) {
     batch.set(doc(db, 'products', prod.productId), {
       ...prod,
+      sellerUid: currentUser.uid,
+      sellerEmail: ownerEmail,
+      sellerName: ownerName.slice(0, 120),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });

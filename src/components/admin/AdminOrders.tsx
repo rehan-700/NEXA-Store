@@ -137,20 +137,20 @@ export function AdminOrders({ orders, initialSelectedOrderId, onReload }: AdminO
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <h2 className="font-display text-lg font-semibold text-zinc-900">
-          Orders ({filtered.length})
+          My Orders ({filtered.length})
         </h2>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search order ID, name, email..."
-            className="px-3 py-2 text-xs bg-white border border-zinc-200 rounded-lg w-56"
+            className="w-full sm:w-56 px-3 py-2 text-xs bg-white border border-zinc-200 rounded-lg"
           />
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-2 text-xs bg-white border border-zinc-200 rounded-lg"
+            className="w-full sm:w-auto px-3 py-2 text-xs bg-white border border-zinc-200 rounded-lg"
           >
             <option value="all">All Statuses</option>
             {ALL_ORDER_STATUSES.map((st) => (

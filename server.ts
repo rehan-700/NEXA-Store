@@ -185,6 +185,10 @@ async function computeAuthoritativeCheckout(
   }
 
   const itemsSnapshot: OrderItemSnapshot[] = [];
+  let orderSellerUid = '';
+  let orderSellerEmail = '';
+  let orderSellerName = '';
+
   for (const item of items) {
     const product = await fetchFirestoreDocument('products', item.productId, idToken);
     if (!product) {
@@ -193,6 +197,30 @@ async function computeAuthoritativeCheckout(
     if (product.isActive !== true) {
       throw new Error(`${String(product.name || item.productId)} is currently unavailable.`);
     }
+
+    const itemSellerUid =
+      typeof product.sellerUid === 'string' && product.sellerUid.trim()
+        ? product.sellerUid.trim()
+        : 'legacy_store';
+    const itemSellerEmail =
+      typeof product.sellerEmail === 'string' && product.sellerEmail.trim()
+        ? product.sellerEmail.trim().toLowerCase()
+        : 'khanrehanmd.780@gmail.com';
+    const itemSellerName =
+      typeof product.sellerName === 'string' && product.sellerName.trim()
+        ? product.sellerName.trim()
+        : 'NEXA Store';
+
+    if (!orderSellerUid) {
+      orderSellerUid = itemSellerUid;
+      orderSellerEmail = itemSellerEmail;
+      orderSellerName = itemSellerName;
+    } else if (orderSellerUid !== itemSellerUid) {
+      throw new Error(
+        'Products from different sellers must be checked out separately. Remove items from other sellers to continue.',
+      );
+    }
+
     const availableStock = Number(product.stock ?? 0);
     if (availableStock < item.quantity) {
       throw new Error(
@@ -206,6 +234,7 @@ async function computeAuthoritativeCheckout(
     const images = Array.isArray(product.images) ? (product.images as string[]) : [];
     itemsSnapshot.push({
       productId: item.productId,
+      sellerUid: itemSellerUid,
       name: String(product.name),
       slug: String(product.slug || item.productId),
       image: images[0] || '',
@@ -218,6 +247,9 @@ async function computeAuthoritativeCheckout(
 
   const totals = calculateOrderTotals(itemsSnapshot, shippingSettings);
   return {
+    sellerUid: orderSellerUid,
+    sellerEmail: orderSellerEmail,
+    sellerName: orderSellerName,
     itemsSnapshot,
     shippingSettings,
     ...totals,
@@ -357,6 +389,12 @@ async function createServer() {
       res.status(403).json({ error: 'Temporary or invalid email accounts are not permitted at checkout.' });
       return;
     }
+    if (await isVerifiedAdminCaller(req.authUser)) {
+      res.status(403).json({
+        error: 'Administrator emails cannot place customer orders. Please sign out and use a separate customer email.',
+      });
+      return;
+    }
 
     const parsed = checkoutCalculateSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -424,6 +462,10 @@ async function createServer() {
     }
     if (!isAdmin && (orderDoc.userId !== req.authUser.uid || parsed.data.to.toLowerCase() !== req.authUser.email)) {
       res.status(403).json({ error: 'Not authorized to send notifications for this order.' });
+      return;
+    }
+    if (isAdmin && orderDoc.sellerUid && orderDoc.sellerUid !== req.authUser.uid) {
+      res.status(403).json({ error: 'Not authorized to send notifications for another admin’s order.' });
       return;
     }
 

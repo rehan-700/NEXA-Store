@@ -1,33 +1,49 @@
 import { useState } from 'react';
-import { Database, ExternalLink } from 'lucide-react';
+import { Database, ExternalLink, Plus, QrCode, UserCheck } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import { useStore } from '../../context/StoreContext';
-import { getMillis, seedSampleCatalogByAdmin } from '../../lib/storeService';
+import {
+  claimLegacyProductsForOwner,
+  getMillis,
+  seedSampleCatalogByAdmin,
+} from '../../lib/storeService';
 import { formatCurrencyINR } from '../../utils/commerce';
 import { getSafeErrorMessage } from '../../utils/security';
-import type { Order, Product, UserProfile } from '../../types/store';
+import type { AdminPaymentProfile, Order, Product } from '../../types/store';
 
 interface AdminOverviewProps {
   orders: Order[];
   products: Product[];
-  customers: UserProfile[];
+  paymentProfile: AdminPaymentProfile | null;
   onReloadAdminData: () => Promise<void>;
   onOpenOrder: (orderId: string) => void;
+  onOpenPaymentTab: () => void;
+  onOpenProductsTab: () => void;
 }
 
 export function AdminOverview({
   orders,
   products,
-  customers,
+  paymentProfile,
   onReloadAdminData,
   onOpenOrder,
+  onOpenPaymentTab,
+  onOpenProductsTab,
 }: AdminOverviewProps) {
+  const { isOwner } = useAuth();
   const { settings, serverConfig, refreshCatalog, notify } = useStore();
   const [seeding, setSeeding] = useState(false);
+  const [claiming, setClaiming] = useState(false);
 
-  const onlinePay = settings.onlinePaymentSettings;
   const onlineQrReady = Boolean(
-    onlinePay?.enabled && (onlinePay.qrCodeImage?.trim() || onlinePay.upiId?.trim()),
+    paymentProfile?.enabled &&
+      (paymentProfile.qrCodeImage?.trim() || paymentProfile.upiId?.trim()),
   );
+
+  const legacyUnownedProducts = isOwner ? products.filter((p) => !p.sellerUid) : [];
+  const buyersCount = new Set(
+    orders.map((o) => o.userId || o.customerDetails.email.trim().toLowerCase()),
+  ).size;
 
   const pendingOrders = orders.filter((o) =>
     ['Order Placed', 'Confirmed', 'Processing', 'Shipped', 'Out for Delivery'].includes(o.orderStatus),
@@ -38,12 +54,12 @@ export function AdminOverview({
     .reduce((sum, o) => sum + Number(o.total || 0), 0);
 
   const stats = [
-    { label: 'Total Orders', value: String(orders.length) },
-    { label: 'Total Products', value: String(products.length) },
-    { label: 'Total Customers', value: String(customers.length) },
+    { label: 'My Orders', value: String(orders.length) },
+    { label: 'My Products', value: String(products.length) },
+    { label: 'My Buyers', value: String(buyersCount) },
     { label: 'Pending Orders', value: String(pendingOrders) },
     { label: 'Completed Orders', value: String(completedOrders) },
-    { label: 'Total Sales', value: formatCurrencyINR(totalSales) },
+    { label: 'My Sales', value: formatCurrencyINR(totalSales) },
   ];
 
   const handleSeedCatalog = async () => {
@@ -53,12 +69,29 @@ export function AdminOverview({
       await Promise.all([onReloadAdminData(), refreshCatalog()]);
       notify(
         'success',
-        `Added ${res.categoriesAdded} categories and ${res.productsAdded} products to Firestore.`,
+        `Added ${res.categoriesAdded} categories and ${res.productsAdded} products to your catalog.`,
       );
     } catch (err) {
       notify('error', getSafeErrorMessage(err, 'Unable to seed sample catalog.'));
     } finally {
       setSeeding(false);
+    }
+  };
+
+  const handleClaimLegacy = async () => {
+    if (legacyUnownedProducts.length === 0) return;
+    setClaiming(true);
+    try {
+      await claimLegacyProductsForOwner(legacyUnownedProducts);
+      await Promise.all([onReloadAdminData(), refreshCatalog()]);
+      notify(
+        'success',
+        `Assigned ${legacyUnownedProducts.length} legacy product(s) to your account.`,
+      );
+    } catch (err) {
+      notify('error', getSafeErrorMessage(err, 'Unable to assign legacy products.'));
+    } finally {
+      setClaiming(false);
     }
   };
 
@@ -75,42 +108,88 @@ export function AdminOverview({
         ))}
       </div>
 
-      {/* Explicit Admin Action to Seed Initial Catalog if Empty */}
-      {products.length === 0 && (
-        <div className="bg-zinc-50 border border-zinc-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      {/* Legacy Product Ownership Claim Banner (Primary Owners only) */}
+      {legacyUnownedProducts.length > 0 && (
+        <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
-            <h2 className="font-display text-base font-semibold text-zinc-900">
-              Your Firestore catalog is currently empty
+            <h2 className="font-display text-sm font-semibold text-amber-950">
+              {legacyUnownedProducts.length} Legacy Product(s) Missing Seller Ownership
             </h2>
-            <p className="text-xs text-zinc-600 max-w-xl">
-              Add products manually in the Products tab, or initialize the store with 4 starter categories and 4 products using the generated studio photography.
+            <p className="text-xs text-amber-900 max-w-2xl leading-relaxed">
+              Pre-existing products without a seller owner cannot show your personal Payment QR at checkout until assigned. Assign them to your account so your QR and order routing apply cleanly.
             </p>
           </div>
           <button
             type="button"
-            disabled={seeding}
-            onClick={() => void handleSeedCatalog()}
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 whitespace-nowrap shrink-0 disabled:opacity-60"
+            disabled={claiming}
+            onClick={() => void handleClaimLegacy()}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 whitespace-nowrap shrink-0 disabled:opacity-60"
           >
-            <Database className="w-4 h-4" />
-            <span>{seeding ? 'Initializing...' : 'Initialize Starter Catalog'}</span>
+            <UserCheck className="w-4 h-4" />
+            <span>{claiming ? 'Assigning...' : 'Assign to My Account'}</span>
           </button>
         </div>
       )}
 
-      {/* Payment & Store Readiness Checklist */}
+      {/* Empty Catalog Onboarding (Owner can seed starter catalog; Admin adds their own products) */}
+      {products.length === 0 && (
+        <div className="bg-zinc-50 border border-zinc-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="font-display text-base font-semibold text-zinc-900">
+              Your product catalog is currently empty
+            </h2>
+            <p className="text-xs text-zinc-600 max-w-xl">
+              {isOwner
+                ? 'Add products manually in the Products tab, or initialize starter categories and products assigned to your account.'
+                : 'Add your own products in the Products tab. Orders and online QR payments for your products stay strictly separated in your workspace.'}
+            </p>
+          </div>
+          {isOwner ? (
+            <button
+              type="button"
+              disabled={seeding}
+              onClick={() => void handleSeedCatalog()}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 whitespace-nowrap shrink-0 disabled:opacity-60"
+            >
+              <Database className="w-4 h-4" />
+              <span>{seeding ? 'Initializing...' : 'Initialize Starter Catalog'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenProductsTab}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add My First Product</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Per-Admin Payment & Store Readiness Checklist */}
       <div className="bg-white border border-zinc-200 rounded-xl p-6 space-y-4">
         <h2 className="font-display text-base font-semibold text-zinc-900">
-          Store Payment &amp; Notification Status
+          My Payment &amp; Store Status
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-          <div className="p-4 rounded-lg bg-zinc-50 border border-zinc-200 space-y-1">
-            <p className="font-semibold text-zinc-900">Online Payment (UPI / QR Code)</p>
-            <p className={onlineQrReady ? 'text-emerald-700 font-medium' : 'text-amber-700'}>
-              {onlineQrReady
-                ? `Active (${onlinePay.methodLabel || 'UPI / QR'})`
-                : 'Not configured yet (add your UPI ID or QR Code in Store Settings)'}
-            </p>
+          <div className="p-4 rounded-lg bg-zinc-50 border border-zinc-200 flex flex-col justify-between gap-2">
+            <div className="space-y-1">
+              <p className="font-semibold text-zinc-900">My Online Payment (UPI / QR)</p>
+              <p className={onlineQrReady ? 'text-emerald-700 font-medium' : 'text-amber-700'}>
+                {onlineQrReady
+                  ? `Active (${paymentProfile?.methodLabel || 'UPI / QR'})`
+                  : 'Not configured yet — online QR checkout is disabled for your products until you add your own QR or UPI ID.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenPaymentTab}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 hover:underline self-start"
+            >
+              <QrCode className="w-3.5 h-3.5" />
+              <span>{onlineQrReady ? 'Manage My QR Profile' : 'Set Up My QR Profile'}</span>
+            </button>
           </div>
           <div className="p-4 rounded-lg bg-zinc-50 border border-zinc-200 space-y-1">
             <p className="font-semibold text-zinc-900">Cash on Delivery (COD)</p>
@@ -129,13 +208,15 @@ export function AdminOverview({
         </div>
       </div>
 
-      {/* Recent Orders */}
+      {/* Recent Orders Scoped Strictly to This Admin */}
       <div className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
         <div className="px-6 py-4 border-b border-zinc-200 flex items-center justify-between">
-          <h2 className="font-display text-base font-semibold text-zinc-900">Recent Orders</h2>
+          <h2 className="font-display text-base font-semibold text-zinc-900">My Recent Orders</h2>
         </div>
         {orders.length === 0 ? (
-          <div className="p-8 text-center text-sm text-zinc-500">No orders placed yet.</div>
+          <div className="p-8 text-center text-sm text-zinc-500">
+            No orders for your products yet.
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -173,7 +254,7 @@ export function AdminOverview({
                       <button
                         type="button"
                         onClick={() => onOpenOrder(ord.orderId)}
-                        className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline whitespace-nowrap"
                       >
                         <span>Manage</span>
                         <ExternalLink className="w-3 h-3" />

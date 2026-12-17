@@ -212,3 +212,18 @@ export const checkoutCalculateSchema = z.object({
     .min(1)
     .max(50),
 });
+
+export const adminPaymentProfileSchema = z.object({
+  enabled: z.boolean(),
+  methodLabel: z.string().trim().min(2, 'Enter a payment method label').max(80),
+  accountName: z.string().trim().min(2, 'Enter payee or store display name').max(120),
+  upiId: z
+    .string()
+    .trim()
+    .max(120)
+    .refine((val) => val === '' || /^[a-zA-Z0-9._\-]{2,}@[a-zA-Z0-9]{2,}$/.test(val), {
+      message: 'Enter a valid UPI ID (e.g. name@paytm or name@okaxis)',
+    }),
+  qrCodeImage: z.string().trim().max(250000),
+  instructions: z.string().trim().max(1000),
+});

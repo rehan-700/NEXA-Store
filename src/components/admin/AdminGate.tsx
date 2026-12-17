@@ -91,7 +91,7 @@ export function AdminGate({ children }: { children: React.ReactNode }) {
           </div>
 
           <p className="text-sm text-zinc-600 leading-relaxed">
-            This dashboard is reserved for verified store administrators. An existing store admin can promote your account from the Customers or Owners &amp; Access panel using your email address (<span className="font-medium text-zinc-900">{user.email}</span>), and your session will update automatically.
+            This dashboard is reserved for verified store administrators. A Store Owner can add your email address (<span className="font-medium text-zinc-900">{user.email}</span>) from the Owners &amp; Access panel, and your session will update automatically.
           </p>
 
           <div className="flex flex-wrap items-center gap-3 pt-2">

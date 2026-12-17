@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react';
-import { LogOut, Plus, QrCode, Trash2, Upload } from 'lucide-react';
+import { LogOut, Plus, Trash2, Upload } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useStore } from '../../context/StoreContext';
 import { DEFAULT_STORE_SETTINGS } from '../../lib/storeDefaults';
 import { saveAdminStoreSettings, uploadStoreImage } from '../../lib/storeService';
-import { sanitizeImageUrl } from '../../utils/commerce';
 import { getSafeErrorMessage } from '../../utils/security';
 import type { StoreSettings } from '../../types/store';
 
@@ -13,13 +12,9 @@ export function AdminSettings() {
   const [form, setForm] = useState<StoreSettings>({
     ...DEFAULT_STORE_SETTINGS,
     ...settings,
-    onlinePaymentSettings: {
-      ...DEFAULT_STORE_SETTINGS.onlinePaymentSettings,
-      ...(settings.onlinePaymentSettings || {}),
-    },
   });
   const [saving, setSaving] = useState(false);
-  const [uploadingField, setUploadingField] = useState<'hero' | 'promo' | 'qr' | null>(null);
+  const [uploadingField, setUploadingField] = useState<'hero' | 'promo' | null>(null);
 
   useEffect(() => {
     setForm({
@@ -45,33 +40,22 @@ export function AdminSettings() {
   }, [settings]);
 
   const handleUploadBanner = async (
-    field: 'hero' | 'promo' | 'qr',
+    field: 'hero' | 'promo',
     e: React.ChangeEvent<HTMLInputElement>,
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadingField(field);
     try {
-      const url = await uploadStoreImage('store', field === 'qr' ? 'payment-qr' : 'main', file);
-      if (field === 'qr') {
-        setForm((prev) => ({
-          ...prev,
-          onlinePaymentSettings: {
-            ...prev.onlinePaymentSettings,
-            qrCodeImage: url,
-          },
-        }));
-        notify('success', 'Payment QR code image uploaded.');
-      } else {
-        setForm((prev) => ({
-          ...prev,
-          homepageSettings: {
-            ...prev.homepageSettings,
-            ...(field === 'hero' ? { heroImage: url } : { promoBannerImage: url }),
-          },
-        }));
-        notify('success', 'Banner image uploaded.');
-      }
+      const url = await uploadStoreImage('store', 'main', file);
+      setForm((prev) => ({
+        ...prev,
+        homepageSettings: {
+          ...prev.homepageSettings,
+          ...(field === 'hero' ? { heroImage: url } : { promoBannerImage: url }),
+        },
+      }));
+      notify('success', 'Banner image uploaded.');
     } catch (err) {
       notify('error', getSafeErrorMessage(err, 'Upload failed.'));
     } finally {
@@ -86,7 +70,7 @@ export function AdminSettings() {
     try {
       await saveAdminStoreSettings(form);
       await refreshCatalog();
-      notify('success', 'Store settings, payment QR, and policies updated.');
+      notify('success', 'Store settings, banners, and policies updated.');
     } catch (err) {
       notify('error', getSafeErrorMessage(err, 'Failed to save settings.'));
     } finally {
@@ -98,9 +82,14 @@ export function AdminSettings() {
     <form onSubmit={handleSave} className="space-y-8">
       {/* General & Shipping */}
       <section className="bg-white border border-zinc-200 rounded-xl p-6 space-y-4">
-        <h2 className="font-display text-base font-semibold text-zinc-900">
-          Store Identity &amp; Shipping
-        </h2>
+        <div className="space-y-1">
+          <h2 className="font-display text-base font-semibold text-zinc-900">
+            Store Identity &amp; Shipping
+          </h2>
+          <p className="text-xs text-zinc-500">
+            Online UPI / QR codes are configured privately by each Owner and Admin in the &ldquo;Payment QR &amp; UPI&rdquo; tab so customer payments never route to the wrong account.
+          </p>
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
             <label className="block text-xs font-medium text-zinc-700 mb-1">Store Name</label>
@@ -216,181 +205,6 @@ export function AdminSettings() {
             </label>
           </div>
         </div>
-      </section>
-
-      {/* Online Payment: UPI / Paytm / Custom QR Code */}
-      <section className="bg-white border border-zinc-200 rounded-xl p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <QrCode className="w-4 h-4 text-blue-600" />
-            <h2 className="font-display text-base font-semibold text-zinc-900">
-              Online Payment (UPI / Paytm / QR Code)
-            </h2>
-          </div>
-          <label className="inline-flex items-center gap-2 text-xs font-medium text-zinc-800 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={form.onlinePaymentSettings.enabled}
-              onChange={(e) =>
-                setForm({
-                  ...form,
-                  onlinePaymentSettings: {
-                    ...form.onlinePaymentSettings,
-                    enabled: e.target.checked,
-                  },
-                })
-              }
-              className="rounded border-zinc-300 text-blue-600"
-            />
-            <span>Enable Online QR / UPI Payment at Checkout</span>
-          </label>
-        </div>
-
-        <p className="text-xs text-zinc-500 leading-relaxed">
-          Upload your Paytm, PhonePe, Google Pay, BharatPe, or bank UPI QR code and/or enter your UPI ID. Customers will see it at checkout and submit their transaction UTR reference for verification.
-        </p>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-medium text-zinc-700 mb-1">
-              Payment Method Label
-            </label>
-            <input
-              type="text"
-              value={form.onlinePaymentSettings.methodLabel}
-              onChange={(e) =>
-                setForm({
-                  ...form,
-                  onlinePaymentSettings: {
-                    ...form.onlinePaymentSettings,
-                    methodLabel: e.target.value,
-                  },
-                })
-              }
-              placeholder="e.g. UPI / Paytm / PhonePe / Google Pay"
-              className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-zinc-700 mb-1">
-              Payee / Merchant Name
-            </label>
-            <input
-              type="text"
-              value={form.onlinePaymentSettings.accountName}
-              onChange={(e) =>
-                setForm({
-                  ...form,
-                  onlinePaymentSettings: {
-                    ...form.onlinePaymentSettings,
-                    accountName: e.target.value,
-                  },
-                })
-              }
-              placeholder="e.g. NEXA Store"
-              className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-zinc-700 mb-1">
-              UPI ID / Payment Handle (Optional if QR uploaded)
-            </label>
-            <input
-              type="text"
-              value={form.onlinePaymentSettings.upiId}
-              onChange={(e) =>
-                setForm({
-                  ...form,
-                  onlinePaymentSettings: {
-                    ...form.onlinePaymentSettings,
-                    upiId: e.target.value,
-                  },
-                })
-              }
-              placeholder="e.g. yourname@paytm or yourname@okaxis"
-              className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg font-mono"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-zinc-700 mb-1">
-              Payment QR Code Image (Upload or URL)
-            </label>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={form.onlinePaymentSettings.qrCodeImage}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    onlinePaymentSettings: {
-                      ...form.onlinePaymentSettings,
-                      qrCodeImage: e.target.value,
-                    },
-                  })
-                }
-                placeholder="Upload QR image or paste URL..."
-                className="flex-1 px-3 py-2 text-xs border border-zinc-200 rounded-lg"
-              />
-              <label className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium border border-zinc-200 rounded-lg cursor-pointer hover:bg-zinc-50 whitespace-nowrap">
-                <Upload className="w-3.5 h-3.5" />
-                <span>{uploadingField === 'qr' ? '...' : 'Upload QR'}</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => void handleUploadBanner('qr', e)}
-                />
-              </label>
-            </div>
-          </div>
-
-          <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-zinc-700 mb-1">
-              Customer Payment Instructions
-            </label>
-            <textarea
-              rows={2}
-              value={form.onlinePaymentSettings.instructions}
-              onChange={(e) =>
-                setForm({
-                  ...form,
-                  onlinePaymentSettings: {
-                    ...form.onlinePaymentSettings,
-                    instructions: e.target.value,
-                  },
-                })
-              }
-              className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-lg"
-            />
-          </div>
-        </div>
-
-        {sanitizeImageUrl(form.onlinePaymentSettings.qrCodeImage) && (
-          <div className="flex items-center gap-4 pt-2">
-            <div className="w-28 h-28 rounded-lg border border-zinc-200 bg-white p-1.5 overflow-hidden">
-              <img
-                src={sanitizeImageUrl(form.onlinePaymentSettings.qrCodeImage)}
-                alt="Configured payment QR code preview"
-                className="w-full h-full object-contain"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                setForm({
-                  ...form,
-                  onlinePaymentSettings: { ...form.onlinePaymentSettings, qrCodeImage: '' },
-                })
-              }
-              className="text-xs font-medium text-red-600 hover:underline"
-            >
-              Remove QR Image
-            </button>
-          </div>
-        )}
       </section>
 
       {/* Homepage & Announcements */}
@@ -678,7 +492,7 @@ export function AdminSettings() {
         <button
           type="submit"
           disabled={saving}
-          className="px-6 py-2.5 text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-60"
+          className="w-full sm:w-auto px-6 py-2.5 text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-60 whitespace-nowrap"
         >
           {saving ? 'Saving Settings...' : 'Save All Store Settings'}
         </button>

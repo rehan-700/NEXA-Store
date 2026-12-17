@@ -59,7 +59,7 @@ function sameVariations(a?: Record<string, string>, b?: Record<string, string>):
 }
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
-  const { user, authReady } = useAuth();
+  const { user, isAdmin, authReady } = useAuth();
   const [settings, setSettings] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -130,7 +130,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       });
   }, [refreshCatalog]);
 
-  // Sync cart with Firestore when user signs in
+  // Sync cart with Firestore when customer signs in (never sync carts for admin accounts)
   useEffect(() => {
     if (!authReady) return;
     if (!user) {
@@ -140,6 +140,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       } catch {
         setCart([]);
       }
+      return;
+    }
+
+    if (isAdmin) {
+      setCart([]);
       return;
     }
 
@@ -157,6 +162,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
         const merged = [...remoteCart];
         for (const gItem of guestItems) {
+          const gSeller = (gItem.sellerUid || '').trim() || 'legacy_store';
+          if (merged.length > 0) {
+            const firstSeller = (merged[0].sellerUid || '').trim() || 'legacy_store';
+            if (firstSeller !== gSeller) continue;
+          }
           const existingIdx = merged.findIndex(
             (m) =>
               m.productId === gItem.productId &&
@@ -190,10 +200,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [authReady, user]);
+  }, [authReady, isAdmin, user]);
 
   const persistCart = useCallback(
     (nextCart: CartItem[]) => {
+      if (isAdmin) return;
       setCart(nextCart);
       if (user) {
         void syncUserCart(user.uid, nextCart);
@@ -205,14 +216,34 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [user],
+    [isAdmin, user],
   );
 
   const addToCart = useCallback(
     (product: Product, quantity: number, selectedVariations?: Record<string, string>): boolean => {
+      if (isAdmin) {
+        notify(
+          'error',
+          'Administrator emails cannot shop on the customer side. Sign out and use a customer email.',
+        );
+        return false;
+      }
+
       if (!product.isActive || product.stock <= 0) {
         notify('error', `${product.name} is currently out of stock.`);
         return false;
+      }
+
+      const incomingSeller = (product.sellerUid || '').trim() || 'legacy_store';
+      if (cart.length > 0) {
+        const cartSeller = (cart[0].sellerUid || '').trim() || 'legacy_store';
+        if (cartSeller !== incomingSeller) {
+          notify(
+            'error',
+            'Your cart has items from another seller. Complete checkout or clear your cart before adding products from this seller.',
+          );
+          return false;
+        }
       }
 
       const safeQty = Math.max(1, Math.floor(quantity));
@@ -230,7 +261,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
         const nextCart = cart.map((item, idx) =>
           idx === existingIdx
-            ? { ...item, quantity: nextQty, price: product.price, maxStock: product.stock }
+            ? {
+                ...item,
+                quantity: nextQty,
+                price: product.price,
+                maxStock: product.stock,
+                ...(product.sellerUid ? { sellerUid: product.sellerUid } : {}),
+                ...(product.sellerEmail ? { sellerEmail: product.sellerEmail } : {}),
+                ...(product.sellerName ? { sellerName: product.sellerName } : {}),
+              }
             : item,
         );
         persistCart(nextCart);
@@ -243,6 +282,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           ...cart,
           {
             productId: product.productId,
+            ...(product.sellerUid ? { sellerUid: product.sellerUid } : {}),
+            ...(product.sellerEmail ? { sellerEmail: product.sellerEmail } : {}),
+            ...(product.sellerName ? { sellerName: product.sellerName } : {}),
             name: product.name,
             price: product.price,
             ...(product.originalPrice ? { originalPrice: product.originalPrice } : {}),
@@ -261,7 +303,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setCartDrawerOpen(true);
       return true;
     },
-    [cart, notify, persistCart],
+    [cart, isAdmin, notify, persistCart],
   );
 
   const updateCartQuantity = useCallback(

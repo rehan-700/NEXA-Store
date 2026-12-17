@@ -173,7 +173,7 @@ export function AdminTeamAccess() {
             </h2>
           </div>
           <p className="text-sm text-zinc-600">
-            Enter a customer&apos;s email below (or promote directly from the Customers tab). If they have already signed in, their account upgrades to Admin/Owner live; otherwise it activates automatically on their next verified sign-in.
+            Enter a user&apos;s verified email address below to grant Admin or Owner access. If they have already signed in, their account upgrades live to their own isolated Admin workspace; otherwise it activates automatically on their next verified sign-in.
           </p>
         </div>
 

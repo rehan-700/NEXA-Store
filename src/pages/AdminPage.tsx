@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
-  Crown,
-  ExternalLink,
   FileText,
   FolderTree,
   LayoutDashboard,
   LogOut,
   MessageSquare,
   Package,
+  QrCode,
   Settings,
   Shield,
   ShoppingCart,
@@ -20,11 +19,10 @@ import { useStore } from '../context/StoreContext';
 import {
   fetchAdminAuditLogs,
   fetchAdminContactMessages,
+  fetchAdminPaymentProfile,
   fetchAllAdminCategories,
-  fetchAllAdminCustomers,
   fetchAllAdminOrders,
   fetchAllAdminProducts,
-  fetchAllAdminUsers,
 } from '../lib/storeService';
 import { BrandLogo } from '../components/BrandLogo';
 import { AdminCategories } from '../components/admin/AdminCategories';
@@ -32,17 +30,17 @@ import { AdminCustomers, AdminLogsAndInbox } from '../components/admin/AdminCust
 import { AdminGate } from '../components/admin/AdminGate';
 import { AdminOrders } from '../components/admin/AdminOrders';
 import { AdminOverview } from '../components/admin/AdminOverview';
+import { AdminPaymentQrSettings } from '../components/admin/AdminPaymentQrSettings';
 import { AdminProducts } from '../components/admin/AdminProducts';
 import { AdminProfileSection, AdminSettings } from '../components/admin/AdminSettingsAndProfile';
 import { AdminTeamAccess } from '../components/admin/AdminTeamAccess';
 import type {
   AdminAuditLog,
-  AdminUser,
+  AdminPaymentProfile,
   Category,
   ContactMessage,
   Order,
   Product,
-  UserProfile,
 } from '../types/store';
 
 type AdminTab =
@@ -51,12 +49,13 @@ type AdminTab =
   | 'categories'
   | 'orders'
   | 'customers'
+  | 'payment'
   | 'inbox'
   | 'team'
   | 'settings'
   | 'profile';
 
-const OWNER_ONLY_TABS: AdminTab[] = ['team', 'settings'];
+const OWNER_ONLY_TABS: AdminTab[] = ['inbox', 'team', 'settings'];
 
 function AdminDashboardContent() {
   const { user, profile, adminRecord, isOwner, logout } = useAuth();
@@ -70,13 +69,12 @@ function AdminDashboardContent() {
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
-  const [customers, setCustomers] = useState<UserProfile[]>([]);
-  const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
+  const [paymentProfile, setPaymentProfile] = useState<AdminPaymentProfile | null>(null);
   const [messages, setMessages] = useState<ContactMessage[]>([]);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
 
   useEffect(() => {
-    document.title = `${isOwner ? 'Owner Workspace' : 'Operations Admin'} — ${settings.storeName || 'NEXA Store'}`;
+    document.title = `${isOwner ? 'Owner Workspace' : 'Admin Dashboard'} — ${settings.storeName || 'NEXA Store'}`;
   }, [isOwner, settings.storeName]);
 
   useEffect(() => {
@@ -86,28 +84,27 @@ function AdminDashboardContent() {
   }, [isOwner, tab]);
 
   const loadAdminData = useCallback(async () => {
+    if (!user?.uid) return;
     setLoading(true);
     try {
-      const [prods, cats, ords, custs, msgs, admins, logs] = await Promise.all([
-        fetchAllAdminProducts(),
+      const [prods, cats, ords, payProf, msgs, logs] = await Promise.all([
+        fetchAllAdminProducts(user.uid, isOwner),
         fetchAllAdminCategories(),
-        fetchAllAdminOrders(),
-        fetchAllAdminCustomers(),
-        fetchAdminContactMessages(),
-        isOwner ? fetchAllAdminUsers() : Promise.resolve<AdminUser[]>([]),
+        fetchAllAdminOrders(user.uid, isOwner),
+        fetchAdminPaymentProfile(user.uid),
+        isOwner ? fetchAdminContactMessages() : Promise.resolve<ContactMessage[]>([]),
         isOwner ? fetchAdminAuditLogs() : Promise.resolve<AdminAuditLog[]>([]),
       ]);
       setProducts(prods);
       setCategories(cats);
       setOrders(ords);
-      setCustomers(custs);
+      setPaymentProfile(payProf);
       setMessages(msgs);
-      setAdminUsers(admins);
       setAuditLogs(logs);
     } finally {
       setLoading(false);
     }
-  }, [isOwner]);
+  }, [user?.uid, isOwner]);
 
   useEffect(() => {
     void loadAdminData();
@@ -120,11 +117,12 @@ function AdminDashboardContent() {
     ownerOnly?: boolean;
   }[] = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'products', label: 'Products', icon: Package },
+    { id: 'products', label: 'My Products', icon: Package },
     { id: 'categories', label: 'Categories', icon: FolderTree },
-    { id: 'orders', label: 'Orders', icon: ShoppingCart },
-    { id: 'customers', label: 'Customers', icon: Users },
-    { id: 'inbox', label: isOwner ? 'Inbox & Logs' : 'Inquiries', icon: MessageSquare },
+    { id: 'orders', label: 'My Orders', icon: ShoppingCart },
+    { id: 'customers', label: 'My Buyers', icon: Users },
+    { id: 'payment', label: 'Payment QR & UPI', icon: QrCode },
+    { id: 'inbox', label: 'Inbox & Logs', icon: MessageSquare, ownerOnly: true },
     { id: 'team', label: 'Owners & Access', icon: Shield, ownerOnly: true },
     { id: 'settings', label: 'Store Settings', icon: Settings, ownerOnly: true },
     { id: 'profile', label: 'Admin Profile', icon: UserCheck },
@@ -141,7 +139,7 @@ function AdminDashboardContent() {
 
   return (
     <div className="min-h-screen bg-zinc-50/70">
-      {/* Dedicated Role-Isolated Admin Header Bar */}
+      {/* Clean Single-Row Admin Header (Zero Overlap on Mobile & Desktop) */}
       <header
         className={`sticky top-0 z-40 border-b backdrop-blur-md ${
           isOwner
@@ -149,47 +147,24 @@ function AdminDashboardContent() {
             : 'bg-white/95 text-zinc-900 border-zinc-200'
         }`}
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4 min-w-0">
-            <div className={isOwner ? 'invert' : ''}>
-              <BrandLogo storeName={settings.storeName || 'NEXA Store'} />
-            </div>
-            <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider rounded-md shrink-0 ${
-                isOwner
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-              }`}
-            >
-              {isOwner ? <Crown className="w-3 h-3" /> : <Shield className="w-3 h-3" />}
-              <span>{isOwner ? 'Owner Screen' : 'Admin Screen'}</span>
-            </span>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+          <div className={isOwner ? 'invert min-w-0' : 'min-w-0'}>
+            <BrandLogo storeName={settings.storeName || 'NEXA Store'} to="/admin" />
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            <div className="hidden md:block text-right">
-              <p className={`text-xs font-semibold ${isOwner ? 'text-white' : 'text-zinc-900'}`}>
+            <div className="hidden md:block text-right max-w-[220px]">
+              <p className={`text-xs font-semibold truncate ${isOwner ? 'text-white' : 'text-zinc-900'}`}>
                 {displayName}
               </p>
-              <p className={`text-[11px] ${isOwner ? 'text-zinc-400' : 'text-zinc-500'}`}>
+              <p className={`text-[11px] truncate ${isOwner ? 'text-zinc-400' : 'text-zinc-500'}`}>
                 {user?.email}
               </p>
             </div>
-            <Link
-              to="/"
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
-                isOwner
-                  ? 'border-zinc-700 text-zinc-200 hover:bg-zinc-800'
-                  : 'border-zinc-200 text-zinc-700 hover:bg-zinc-100'
-              }`}
-            >
-              <span>Storefront</span>
-              <ExternalLink className="w-3 h-3" />
-            </Link>
             <button
               type="button"
               onClick={() => void handleSignOut()}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                 isOwner
                   ? 'border-zinc-700 text-zinc-200 hover:bg-zinc-800'
                   : 'border-zinc-200 text-zinc-700 hover:bg-zinc-100'
@@ -204,28 +179,27 @@ function AdminDashboardContent() {
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-zinc-200">
-          <div>
+          <div className="min-w-0">
             <p
               className={`text-xs font-medium uppercase tracking-wider ${
                 isOwner ? 'text-blue-600' : 'text-emerald-700'
               }`}
             >
               {isOwner
-                ? 'Primary Owner Workspace — Full Governance & Settings'
-                : 'Operations Admin Workspace — Catalog, Orders & Inquiries'}
+                ? 'Owner Workspace · Governance & Personal Catalog'
+                : 'Admin Dashboard · Private Catalog, Orders & QR'}
             </p>
             <h1 className="mt-1 font-display text-2xl sm:text-3xl font-semibold text-zinc-900 tracking-tight">
-              {settings.storeName || 'NEXA Store'} {isOwner ? 'Control Center' : 'Operations'}
+              {settings.storeName || 'NEXA Store'} {isOwner ? 'Owner Workspace' : 'Admin Dashboard'}
             </h1>
-            <p className="mt-1 text-xs text-zinc-500">
-              Active session: <span className="font-medium text-zinc-800">{user?.email}</span> (
-              {isOwner ? 'Owner Role' : 'Operations Admin Role'} · separate screen &amp; permissions)
+            <p className="mt-1 text-xs text-zinc-500 break-all">
+              Signed in as <span className="font-medium text-zinc-800">{user?.email}</span> · Products, orders, buyers, and payout QR are isolated to this account.
             </p>
           </div>
           <button
             type="button"
             onClick={() => void loadAdminData()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium border border-zinc-200 bg-white rounded-lg hover:bg-zinc-50 self-start"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium border border-zinc-200 bg-white rounded-lg hover:bg-zinc-50 self-start whitespace-nowrap shrink-0"
           >
             <FileText className="w-3.5 h-3.5" />
             <span>{loading ? 'Refreshing...' : 'Refresh Live Data'}</span>
@@ -244,7 +218,7 @@ function AdminDashboardContent() {
                     setTab(item.id);
                     if (item.id !== 'orders') setSelectedOrderId(null);
                   }}
-                  className={`inline-flex items-center gap-2.5 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                  className={`inline-flex items-center gap-2.5 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                     tab === item.id
                       ? isOwner
                         ? 'bg-zinc-900 text-white'
@@ -264,12 +238,14 @@ function AdminDashboardContent() {
               <AdminOverview
                 orders={orders}
                 products={products}
-                customers={customers}
+                paymentProfile={paymentProfile}
                 onReloadAdminData={loadAdminData}
                 onOpenOrder={(orderId) => {
                   setSelectedOrderId(orderId);
                   setTab('orders');
                 }}
+                onOpenPaymentTab={() => setTab('payment')}
+                onOpenProductsTab={() => setTab('products')}
               />
             )}
             {tab === 'products' && (
@@ -293,16 +269,11 @@ function AdminDashboardContent() {
                 onReload={loadAdminData}
               />
             )}
-            {tab === 'customers' && (
-              <AdminCustomers
-                customers={customers}
-                orders={orders}
-                adminUsers={adminUsers}
-                canPromote={isOwner}
-                onReload={loadAdminData}
-              />
+            {tab === 'customers' && <AdminCustomers orders={orders} />}
+            {tab === 'payment' && (
+              <AdminPaymentQrSettings profile={paymentProfile} onSaved={loadAdminData} />
             )}
-            {tab === 'inbox' && (
+            {tab === 'inbox' && isOwner && (
               <AdminLogsAndInbox
                 messages={messages}
                 auditLogs={auditLogs}

@@ -151,10 +151,18 @@ export function AdminProducts({ products, categories, onReload }: AdminProductsP
     setSaving(true);
     try {
       const productId = editingId || `prod_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const existingProd = editingId ? products.find((p) => p.productId === editingId) : undefined;
       await saveAdminProduct(
         {
           productId,
           ...parsed.data,
+          ...(existingProd?.sellerUid
+            ? {
+                sellerUid: existingProd.sellerUid,
+                sellerEmail: existingProd.sellerEmail,
+                sellerName: existingProd.sellerName,
+              }
+            : {}),
         },
         !editingId,
       );
@@ -201,21 +209,21 @@ export function AdminProducts({ products, categories, onReload }: AdminProductsP
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <h2 className="font-display text-lg font-semibold text-zinc-900">
-          Products ({products.length})
+          My Products ({products.length})
         </h2>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search products..."
-            className="px-3 py-2 text-xs bg-white border border-zinc-200 rounded-lg"
+            placeholder="Search my products..."
+            className="w-full sm:w-56 px-3 py-2 text-xs bg-white border border-zinc-200 rounded-lg"
           />
           <button
             type="button"
             disabled={categories.length === 0}
             onClick={openNew}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 disabled:opacity-50 whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>Add Product</span>
@@ -385,7 +393,7 @@ export function AdminProducts({ products, categories, onReload }: AdminProductsP
                 value={varName}
                 onChange={(e) => setVarName(e.target.value)}
                 placeholder="Attribute (e.g. Finish)"
-                className="px-3 py-2 text-xs border border-zinc-200 rounded-lg w-40"
+                className="w-full sm:w-40 px-3 py-2 text-xs border border-zinc-200 rounded-lg"
               />
               <input
                 type="text"
@@ -397,7 +405,7 @@ export function AdminProducts({ products, categories, onReload }: AdminProductsP
               <button
                 type="button"
                 onClick={handleAddVariation}
-                className="px-3 py-2 text-xs font-medium border border-zinc-200 rounded-lg hover:bg-zinc-50"
+                className="px-3 py-2 text-xs font-medium border border-zinc-200 rounded-lg hover:bg-zinc-50 whitespace-nowrap shrink-0"
               >
                 Add Variation
               </button>

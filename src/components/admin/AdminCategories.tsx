@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import { useStore } from '../../context/StoreContext';
 import {
   deleteAdminCategory,
@@ -19,6 +20,7 @@ interface AdminCategoriesProps {
 }
 
 export function AdminCategories({ categories, products, onReload }: AdminCategoriesProps) {
+  const { user, isOwner } = useAuth();
   const { refreshCatalog, notify } = useStore();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
@@ -139,16 +141,18 @@ export function AdminCategories({ categories, products, onReload }: AdminCategor
     }
   };
 
+  const canManageCategory = (cat: Category) => isOwner || cat.createdByUid === user?.uid;
+
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="font-display text-lg font-semibold text-zinc-900">
           Categories ({categories.length})
         </h2>
         <button
           type="button"
           onClick={openNew}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-800"
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
           <span>Add Category</span>
@@ -278,22 +282,28 @@ export function AdminCategories({ categories, products, onReload }: AdminCategor
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => openEdit(cat)}
-                    aria-label={`Edit category ${cat.name}`}
-                    className="p-2 text-zinc-500 hover:text-zinc-900 border border-zinc-200 rounded-lg"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeleteTarget(cat)}
-                    aria-label={`Delete category ${cat.name}`}
-                    className="p-2 text-zinc-500 hover:text-red-600 border border-zinc-200 rounded-lg"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  {canManageCategory(cat) ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openEdit(cat)}
+                        aria-label={`Edit category ${cat.name}`}
+                        className="p-2 text-zinc-500 hover:text-zinc-900 border border-zinc-200 rounded-lg"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(cat)}
+                        aria-label={`Delete category ${cat.name}`}
+                        className="p-2 text-zinc-500 hover:text-red-600 border border-zinc-200 rounded-lg"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  ) : (
+                    <span className="text-[11px] font-medium text-zinc-400">Store Category</span>
+                  )}
                 </div>
               </div>
             );

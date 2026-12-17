@@ -76,6 +76,7 @@
       "type": "object",
       "properties": {
         "categoryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "minLength": 2, "maxLength": 80 },
         "slug": { "type": "string", "minLength": 2, "maxLength": 100, "pattern": "^[a-z0-9\\-]+$" },
         "description": { "type": "string", "maxLength": 500 },
@@ -89,10 +90,13 @@
     },
     "Product": {
       "title": "Product",
-      "description": "Storefront product item with pricing, inventory, variations, and active visibility flag.",
+      "description": "Storefront product item isolated to its owning admin sellerUid.",
       "type": "object",
       "properties": {
         "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "sellerName": { "type": "string", "maxLength": 120 },
         "name": { "type": "string", "minLength": 2, "maxLength": 140 },
         "slug": { "type": "string", "minLength": 2, "maxLength": 160, "pattern": "^[a-z0-9\\-]+$" },
         "description": { "type": "string", "minLength": 5, "maxLength": 4000 },
@@ -110,11 +114,11 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["productId", "name", "slug", "description", "price", "categoryId", "images", "stock", "isActive", "isFeatured", "createdAt", "updatedAt"]
+      "required": ["productId", "sellerUid", "sellerEmail", "name", "slug", "description", "price", "categoryId", "images", "stock", "isActive", "isFeatured", "createdAt", "updatedAt"]
     },
     "Cart": {
       "title": "Cart",
-      "description": "Signed-in user persistent shopping cart.",
+      "description": "Signed-in customer persistent shopping cart.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -125,11 +129,14 @@
     },
     "Order": {
       "title": "Order",
-      "description": "Customer order with immutable product snapshots, payment metadata, and tracking status.",
+      "description": "Customer order scoped to its owning sellerUid with immutable product snapshots and tracking status.",
       "type": "object",
       "properties": {
         "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "sellerName": { "type": "string", "maxLength": 120 },
         "customerDetails": { "type": "object" },
         "itemsSnapshot": { "type": "array" },
         "subtotal": { "type": "number" },
@@ -150,7 +157,24 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["orderId", "userId", "customerDetails", "itemsSnapshot", "subtotal", "shipping", "tax", "total", "paymentMethod", "paymentStatus", "orderStatus", "createdAt", "updatedAt"]
+      "required": ["orderId", "userId", "sellerUid", "sellerEmail", "customerDetails", "itemsSnapshot", "subtotal", "shipping", "tax", "total", "paymentMethod", "paymentStatus", "orderStatus", "createdAt", "updatedAt"]
+    },
+    "AdminPaymentProfile": {
+      "title": "AdminPaymentProfile",
+      "description": "Per-admin UPI / QR payment configuration keyed strictly by adminUid.",
+      "type": "object",
+      "properties": {
+        "adminUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "adminEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "enabled": { "type": "boolean" },
+        "methodLabel": { "type": "string", "maxLength": 80 },
+        "accountName": { "type": "string", "maxLength": 120 },
+        "upiId": { "type": "string", "maxLength": 120 },
+        "qrCodeImage": { "type": "string", "maxLength": 250000 },
+        "instructions": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminUid", "adminEmail", "enabled", "methodLabel", "accountName", "upiId", "qrCodeImage", "instructions", "updatedAt"]
     },
     "StoreSettings": {
       "title": "StoreSettings",
@@ -220,6 +244,10 @@
     "/adminInvites/{inviteId}": {
       "schema": { "$ref": "#/entities/AdminInvite" },
       "description": "Email-keyed admin/owner access grants managed by store owners."
+    },
+    "/adminPaymentProfiles/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminPaymentProfile" },
+      "description": "Per-admin UPI/QR online payment settings isolated strictly by adminUid."
     },
     "/users/{uid}": {
       "schema": { "$ref": "#/entities/UserProfile" },

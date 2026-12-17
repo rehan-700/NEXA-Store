@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  adminPaymentProfileSchema,
   categorySchema,
   checkoutCalculateSchema,
   customerAddressSchema,
@@ -26,7 +27,7 @@ test('Firestore rules enforce default deny safety net and Eight Pillars primitiv
   assert.match(rulesText, /paymentStatus in \['cod_pending', 'pending_verification'\]/);
 });
 
-test('Firestore rules enforce Owner vs Operations Admin separation and security boundaries', () => {
+test('Firestore rules enforce Owner vs Operations Admin separation, merchant isolation, and block admin customer actions', () => {
   // 1. Users cannot assign admin roles or tamper emailVerified via hasOnly
   assert.match(rulesText, /isValidUserProfile\(data, uid\)/);
   assert.match(rulesText, /hasOnly\(\['uid', 'fullName', 'email', 'phone'/);
@@ -37,17 +38,25 @@ test('Firestore rules enforce Owner vs Operations Admin separation and security 
   assert.match(rulesText, /match \/adminInvites\/\{inviteId\}[\s\S]*allow list: if isSuperAdmin\(\);/);
   assert.match(rulesText, /match \/storeSettings\/\{settingId\}[\s\S]*isSuperAdmin\(\)/);
   assert.match(rulesText, /match \/adminAuditLogs\/\{logId\}[\s\S]*allow get, list: if isSuperAdmin\(\);/);
-  // 3. Orders lock paymentStatus and orderStatus on customer create (COD & UPI QR) and enforce paymentReference for UPI QR
+  // 3. Per-admin isolation for products, orders, and personal QR payment profiles
+  assert.match(rulesText, /match \/products\/\{productId\}[\s\S]*existing\(\)\.isActive == true \|\|[\s\S]*existing\(\)\.sellerUid == request\.auth\.uid/);
+  assert.match(rulesText, /match \/orders\/\{orderId\}[\s\S]*existing\(\)\.sellerUid == request\.auth\.uid/);
+  assert.match(rulesText, /match \/orders\/\{orderId\}[\s\S]*incoming\(\)\.sellerUid == existing\(\)\.sellerUid/);
+  assert.match(rulesText, /match \/adminPaymentProfiles\/\{adminUid\}[\s\S]*request\.auth\.uid == adminUid/);
+  assert.match(rulesText, /match \/adminPaymentProfiles\/\{adminUid\}[\s\S]*allow list: if false;/);
+  // 4. Admins cannot act as customers on carts, addresses, or orders
+  assert.match(rulesText, /match \/carts\/\{uid\}[\s\S]*!isAdmin\(\)/);
+  assert.match(rulesText, /match \/addresses\/\{addressId\}[\s\S]*!isAdmin\(\)/);
+  assert.match(rulesText, /match \/orders\/\{orderId\}[\s\S]*allow create:[\s\S]*!isAdmin\(\)/);
+  // 5. Orders lock paymentStatus and orderStatus on customer create (COD & UPI QR) and enforce paymentReference for UPI QR
   assert.match(rulesText, /incoming\(\)\.orderStatus == 'Order Placed'/);
   assert.match(rulesText, /incoming\(\)\.paymentMethod == 'cod' && incoming\(\)\.paymentStatus == 'cod_pending'/);
   assert.match(rulesText, /incoming\(\)\.paymentMethod == 'upi_qr' && incoming\(\)\.paymentStatus == 'pending_verification'/);
   assert.match(rulesText, /isValidPaymentReference\(data\.paymentReference\)/);
-  // 4. Orders forbid customer updates to orderStatus/paymentStatus/total
+  // 6. Orders forbid customer updates to orderStatus/paymentStatus/total
   assert.match(rulesText, /affectedKeys\(\)\.hasOnly\(\['cancellationRequested', 'cancellationReason', 'updatedAt'\]\)/);
-  // 5. Audit logs are immutable
+  // 7. Audit logs are immutable
   assert.match(rulesText, /match \/adminAuditLogs\/\{logId\}[\s\S]*allow update, delete: if false;/);
-  // 6. Unpublished products hidden from public
-  assert.match(rulesText, /match \/products\/\{productId\}[\s\S]*existing\(\)\.isActive == true \|\| isAdmin\(\)/);
 });
 
 test('Storage rules enforce image contentType, 5MB cap, and admin/owner restrictions', () => {
@@ -58,7 +67,7 @@ test('Storage rules enforce image contentType, 5MB cap, and admin/owner restrict
   assert.match(storageRulesText, /match \/users\/\{userId\}\/\{allUserFiles=\*\*\}/);
 });
 
-test('Zod validation schemas reject fake emails, fake addresses, and fake payment references', () => {
+test('Zod validation schemas reject fake emails, fake addresses, fake payment references, and invalid UPI IDs', () => {
   const weakSignup = signUpSchema.safeParse({
     fullName: 'A',
     email: 'not-an-email',
@@ -116,6 +125,26 @@ test('Zod validation schemas reject fake emails, fake addresses, and fake paymen
   assert.equal(paymentReferenceSchema.safeParse('paid').success, false);
   assert.equal(paymentReferenceSchema.safeParse('000000000000').success, false);
   assert.equal(paymentReferenceSchema.safeParse('412398765432').success, true);
+
+  const invalidUpiProfile = adminPaymentProfileSchema.safeParse({
+    enabled: true,
+    methodLabel: 'UPI',
+    accountName: 'Store One',
+    upiId: 'not-a-upi-id',
+    qrCodeImage: '',
+    instructions: 'Pay here',
+  });
+  assert.equal(invalidUpiProfile.success, false);
+
+  const validUpiProfile = adminPaymentProfileSchema.safeParse({
+    enabled: true,
+    methodLabel: 'UPI / Paytm',
+    accountName: 'Store One',
+    upiId: 'storeone@paytm',
+    qrCodeImage: '',
+    instructions: 'Pay and submit UTR',
+  });
+  assert.equal(validUpiProfile.success, true);
 
   const negativeStock = productSchema.safeParse({
     name: 'Test Item',

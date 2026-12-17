@@ -14,6 +14,7 @@ import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
 import {
   computeAuthoritativeOrderFromFirestore,
+  fetchAdminPaymentProfile,
   fetchCustomerAddresses,
   getAuthHeader,
   placeVerifiedOrderInFirestore,
@@ -23,11 +24,17 @@ import {
 import { calculateOrderTotals, formatCurrencyINR, sanitizeImageUrl } from '../utils/commerce';
 import { getSafeErrorMessage } from '../utils/security';
 import { customerAddressSchema, paymentReferenceSchema } from '../utils/validation';
-import type { CustomerDetails, OrderItemSnapshot, PaymentMethod, SavedAddress } from '../types/store';
+import type {
+  AdminPaymentProfile,
+  CustomerDetails,
+  OrderItemSnapshot,
+  PaymentMethod,
+  SavedAddress,
+} from '../types/store';
 
 export function CheckoutPage() {
   const { user, profile, authReady, sendVerification, refreshUserSession } = useAuth();
-  const { cart, settings, clearCart, refreshCatalog, notify } = useStore();
+  const { cart, products, settings, clearCart, refreshCatalog, notify } = useStore();
   const navigate = useNavigate();
 
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
@@ -47,15 +54,20 @@ export function CheckoutPage() {
     instructions: '',
   });
 
-  const onlineSettings = settings.onlinePaymentSettings;
-  const qrImageUrl = sanitizeImageUrl(onlineSettings?.qrCodeImage);
-  const upiId = (onlineSettings?.upiId || '').trim();
-  const onlineQrConfigured = Boolean(onlineSettings?.enabled && (qrImageUrl || upiId));
-  const onlineMethodLabel = (onlineSettings?.methodLabel || '').trim() || 'Online Payment (UPI / QR Code)';
+  const firstCartProduct = products.find((p) => p.productId === cart[0]?.productId);
+  const cartSellerUid = (cart[0]?.sellerUid || firstCartProduct?.sellerUid || '').trim();
+  const cartSellerName = (cart[0]?.sellerName || firstCartProduct?.sellerName || '').trim();
 
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
-    onlineQrConfigured ? 'upi_qr' : 'cod',
-  );
+  const [sellerPaymentProfile, setSellerPaymentProfile] = useState<AdminPaymentProfile | null>(null);
+  const [loadingSellerQr, setLoadingSellerQr] = useState(false);
+
+  const qrImageUrl = sanitizeImageUrl(sellerPaymentProfile?.qrCodeImage);
+  const upiId = (sellerPaymentProfile?.upiId || '').trim();
+  const onlineQrConfigured = Boolean(sellerPaymentProfile?.enabled && (qrImageUrl || upiId));
+  const onlineMethodLabel =
+    (sellerPaymentProfile?.methodLabel || '').trim() || 'Online Payment (UPI / QR Code)';
+
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cod');
   const [paymentReference, setPaymentReference] = useState('');
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [qrImgError, setQrImgError] = useState(false);
@@ -71,12 +83,35 @@ export function CheckoutPage() {
   }, [qrImageUrl]);
 
   useEffect(() => {
+    let cancelled = false;
+    if (!cartSellerUid) {
+      setSellerPaymentProfile(null);
+      setLoadingSellerQr(false);
+      return;
+    }
+    setLoadingSellerQr(true);
+    fetchAdminPaymentProfile(cartSellerUid)
+      .then((res) => {
+        if (!cancelled) setSellerPaymentProfile(res);
+      })
+      .catch(() => {
+        if (!cancelled) setSellerPaymentProfile(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSellerQr(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cartSellerUid]);
+
+  useEffect(() => {
     if (onlineQrConfigured && !settings.shippingSettings.codEnabled) {
       setPaymentMethod('upi_qr');
     } else if (!onlineQrConfigured && settings.shippingSettings.codEnabled) {
       setPaymentMethod('cod');
     } else if (onlineQrConfigured) {
-      setPaymentMethod((prev) => prev || 'upi_qr');
+      setPaymentMethod('upi_qr');
     }
   }, [onlineQrConfigured, settings.shippingSettings.codEnabled]);
 
@@ -238,7 +273,7 @@ export function CheckoutPage() {
 
   const upiDeepLink = upiId
     ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(
-        onlineSettings?.accountName || settings.storeName || 'NEXA Store',
+        sellerPaymentProfile?.accountName || cartSellerName || settings.storeName || 'NEXA Store',
       )}&am=${estimate.total.toFixed(2)}&cu=INR`
     : '';
 
@@ -302,6 +337,9 @@ export function CheckoutPage() {
       // Step 1: Try Express API calculation first; fall back cleanly to authoritative Firestore calculation on static hosts (Netlify, etc.)
       const apiCalc = await safeFetchJson<{
         orderId: string;
+        sellerUid: string;
+        sellerEmail: string;
+        sellerName?: string;
         itemsSnapshot: OrderItemSnapshot[];
         subtotal: number;
         shipping: number;
@@ -324,6 +362,9 @@ export function CheckoutPage() {
       await placeVerifiedOrderInFirestore({
         orderId: resolvedOrder.orderId,
         userId: user.uid,
+        sellerUid: resolvedOrder.sellerUid,
+        sellerEmail: resolvedOrder.sellerEmail,
+        sellerName: resolvedOrder.sellerName,
         customerDetails: parsedAddr.data,
         itemsSnapshot: resolvedOrder.itemsSnapshot,
         subtotal: resolvedOrder.subtotal,
@@ -608,13 +649,17 @@ export function CheckoutPage() {
                       <QrCode className="w-4 h-4 text-zinc-700" />
                       <span className="text-sm font-medium text-zinc-900">{onlineMethodLabel}</span>
                     </div>
-                    {!onlineQrConfigured ? (
+                    {loadingSellerQr ? (
                       <p className="mt-1 text-xs text-zinc-500">
-                        Online QR / UPI payment has not been configured by the store owner yet.
+                        Checking seller&apos;s online QR / UPI configuration...
+                      </p>
+                    ) : !onlineQrConfigured ? (
+                      <p className="mt-1 text-xs text-zinc-500">
+                        This seller has not configured an online QR / UPI payment profile yet.
                       </p>
                     ) : (
                       <p className="mt-1 text-xs text-zinc-500">
-                        Scan the store QR code or pay directly via Paytm, Google Pay, PhonePe, or any UPI app.
+                        Scan this seller&apos;s QR code or pay directly via Paytm, Google Pay, PhonePe, or any UPI app.
                       </p>
                     )}
                   </div>
@@ -636,13 +681,13 @@ export function CheckoutPage() {
                       )}
 
                       <div className="flex-1 min-w-0 space-y-2.5 text-center sm:text-left w-full">
-                        {onlineSettings?.accountName && (
+                        {sellerPaymentProfile?.accountName && (
                           <div>
                             <p className="text-[11px] uppercase tracking-wider text-zinc-500">
                               Payee Name
                             </p>
                             <p className="text-sm font-semibold text-zinc-900">
-                              {onlineSettings.accountName}
+                              {sellerPaymentProfile.accountName}
                             </p>
                           </div>
                         )}
@@ -652,14 +697,14 @@ export function CheckoutPage() {
                             <p className="text-[11px] uppercase tracking-wider text-zinc-500">
                               UPI ID / Handle
                             </p>
-                            <div className="mt-1 flex items-center justify-center sm:justify-start gap-2">
+                            <div className="mt-1 flex items-center justify-center sm:justify-start gap-2 flex-wrap">
                               <code className="px-2.5 py-1 text-xs font-mono bg-zinc-100 border border-zinc-200 rounded text-zinc-900 break-all">
                                 {upiId}
                               </code>
                               <button
                                 type="button"
                                 onClick={() => void handleCopyUpi()}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium border border-zinc-200 rounded bg-white text-zinc-700 hover:bg-zinc-50"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium border border-zinc-200 rounded bg-white text-zinc-700 hover:bg-zinc-50 shrink-0"
                               >
                                 {copiedUpi ? (
                                   <Check className="w-3.5 h-3.5 text-emerald-600" />
@@ -691,9 +736,9 @@ export function CheckoutPage() {
                           </div>
                         )}
 
-                        {onlineSettings?.instructions && (
+                        {sellerPaymentProfile?.instructions && (
                           <p className="text-xs text-zinc-500 leading-relaxed pt-1">
-                            {onlineSettings.instructions}
+                            {sellerPaymentProfile.instructions}
                           </p>
                         )}
                       </div>
