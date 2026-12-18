@@ -245,20 +245,29 @@ export function buildUpiPaymentLinks(params: {
   accountName: string;
   amount: number;
   note?: string;
+  transactionRef?: string;
 }): {
   generic: string;
   gpay: string;
   phonepe: string;
   paytm: string;
+  transactionRef: string;
 } {
   const cleanUpi = params.upiId.trim();
   const cleanName = (params.accountName || 'NEXA Store').trim().slice(0, 80);
   const formattedAmt = Math.max(1, params.amount).toFixed(2);
+  const rawTxRef =
+    params.transactionRef ||
+    `NXA${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+  const txRef = rawTxRef.replace(/[^A-Za-z0-9]/g, '').slice(0, 35) || `NXA${Date.now()}`;
   const queryParts = [
     `pa=${encodeURIComponent(cleanUpi)}`,
     `pn=${encodeURIComponent(cleanName)}`,
     `am=${encodeURIComponent(formattedAmt)}`,
     'cu=INR',
+    `mam=${encodeURIComponent(formattedAmt)}`,
+    'mode=02',
+    `tr=${encodeURIComponent(txRef)}`,
   ];
   if (params.note?.trim()) {
     queryParts.push(`tn=${encodeURIComponent(params.note.trim().slice(0, 60))}`);
@@ -269,6 +278,7 @@ export function buildUpiPaymentLinks(params: {
     gpay: `tez://upi/pay?${qs}`,
     phonepe: `phonepe://pay?${qs}`,
     paytm: `paytmmp://pay?${qs}`,
+    transactionRef: txRef,
   };
 }
 

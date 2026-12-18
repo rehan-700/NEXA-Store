@@ -13,6 +13,7 @@ import {
   sanitizePaymentLinkUrl,
   slugify,
 } from './commerce';
+import { validateDeliveryFields } from './validation';
 
 test('calculateOrderTotals calculates subtotal, shipping below threshold, tax, and total accurately', () => {
   const result = calculateOrderTotals(
@@ -92,15 +93,47 @@ test('parseUpiQrUri and buildUpiPaymentLinks handle single-phone UPI payloads sa
     accountName: 'NEXA Store',
     amount: 950,
     note: 'Order 1',
+    transactionRef: 'NXATEST12345',
   });
-  assert.match(links.generic, /^upi:\/\/pay\?pa=merchant%40paytm&pn=NEXA%20Store&am=950\.00&cu=INR/);
-  assert.match(links.gpay, /^tez:\/\/upi\/pay\?/);
-  assert.match(links.phonepe, /^phonepe:\/\/pay\?/);
-  assert.match(links.paytm, /^paytmmp:\/\/pay\?/);
+  assert.match(links.generic, /^upi:\/\/pay\?pa=merchant%40paytm&pn=NEXA%20Store&am=950\.00&cu=INR&mam=950\.00&mode=02&tr=NXATEST12345/);
+  assert.match(links.gpay, /^tez:\/\/upi\/pay\?.*mam=950\.00/);
+  assert.match(links.phonepe, /^phonepe:\/\/pay\?.*mam=950\.00/);
+  assert.match(links.paytm, /^paytmmp:\/\/pay\?.*mam=950\.00/);
+  assert.equal(links.transactionRef, 'NXATEST12345');
 
   assert.equal(sanitizePaymentLinkUrl('https://rzp.io/i/abc123'), 'https://rzp.io/i/abc123');
   assert.equal(sanitizePaymentLinkUrl('http://insecure.example/pay'), '');
   assert.equal(sanitizePaymentLinkUrl('javascript:alert(1)'), '');
+});
+
+test('validateDeliveryFields blocks incomplete delivery info before UPI redirect', () => {
+  const emptyRes = validateDeliveryFields({
+    fullName: '',
+    email: 'buyer@gmail.com',
+    phone: '',
+    addressLine1: '',
+    area: '',
+    city: '',
+    state: '',
+    pinCode: '',
+  });
+  assert.equal(emptyRes.valid, false);
+  assert.equal(emptyRes.firstErrorField, 'fullName');
+  assert.ok(emptyRes.fieldErrors.phone);
+  assert.ok(emptyRes.fieldErrors.pinCode);
+
+  const validRes = validateDeliveryFields({
+    fullName: 'Aarav Sharma',
+    email: 'aarav.sharma@gmail.com',
+    phone: '+91 98451 27364',
+    addressLine1: 'Flat 402, Green Park Residency, MG Road',
+    area: 'Indiranagar',
+    city: 'Bengaluru',
+    state: 'Karnataka',
+    pinCode: '560038',
+  });
+  assert.equal(validRes.valid, true, JSON.stringify(validRes.fieldErrors));
+  assert.deepEqual(validRes.fieldErrors, {});
 });
 
 test('getDiscountPercentage computes valid integer percentage or zero', () => {

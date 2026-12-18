@@ -133,6 +133,54 @@ export const customerAddressSchema = z.object({
   instructions: z.string().trim().max(300).optional(),
 });
 
+export type DeliveryFieldKey =
+  | 'fullName'
+  | 'email'
+  | 'phone'
+  | 'addressLine1'
+  | 'apartment'
+  | 'area'
+  | 'city'
+  | 'state'
+  | 'pinCode'
+  | 'instructions';
+
+export function validateDeliveryFields(input: unknown): {
+  valid: boolean;
+  data?: z.infer<typeof customerAddressSchema>;
+  fieldErrors: Partial<Record<DeliveryFieldKey, string>>;
+  firstErrorField?: DeliveryFieldKey;
+  firstMessage?: string;
+} {
+  const parsed = customerAddressSchema.safeParse(input);
+  if (parsed.success) {
+    return { valid: true, data: parsed.data, fieldErrors: {} };
+  }
+  const fieldErrors: Partial<Record<DeliveryFieldKey, string>> = {};
+  let firstErrorField: DeliveryFieldKey | undefined;
+  let firstMessage: string | undefined;
+
+  for (const issue of parsed.error.issues) {
+    const key = issue.path[0] as DeliveryFieldKey | undefined;
+    if (key && !fieldErrors[key]) {
+      fieldErrors[key] = issue.message;
+      if (!firstErrorField) {
+        firstErrorField = key;
+        firstMessage = issue.message;
+      }
+    } else if (!firstMessage) {
+      firstMessage = issue.message;
+    }
+  }
+
+  return {
+    valid: false,
+    fieldErrors,
+    firstErrorField,
+    firstMessage: firstMessage || 'Please complete all required delivery fields.',
+  };
+}
+
 export const paymentReferenceSchema = z
   .string()
   .trim()

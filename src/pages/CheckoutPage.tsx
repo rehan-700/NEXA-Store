@@ -1,14 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
+  ArrowRight,
   Check,
   CheckCircle2,
+  ClipboardPaste,
   Copy,
   Download,
   ExternalLink,
   Lock,
   QrCode,
+  ShieldCheck,
   Smartphone,
   Truck,
 } from 'lucide-react';
@@ -32,7 +35,12 @@ import {
   sanitizePaymentLinkUrl,
 } from '../utils/commerce';
 import { getSafeErrorMessage } from '../utils/security';
-import { customerAddressSchema, paymentReferenceSchema } from '../utils/validation';
+import {
+  customerAddressSchema,
+  paymentReferenceSchema,
+  validateDeliveryFields,
+  type DeliveryFieldKey,
+} from '../utils/validation';
 import type {
   AdminPaymentProfile,
   CustomerDetails,
@@ -40,6 +48,37 @@ import type {
   PaymentMethod,
   SavedAddress,
 } from '../types/store';
+
+const FIELD_DOM_IDS: Record<DeliveryFieldKey, string> = {
+  fullName: 'chk-name',
+  email: 'chk-email',
+  phone: 'chk-phone',
+  addressLine1: 'chk-address',
+  apartment: 'chk-apt',
+  area: 'chk-area',
+  city: 'chk-city',
+  state: 'chk-state',
+  pinCode: 'chk-pin',
+  instructions: 'chk-notes',
+};
+
+interface UpiLaunchState {
+  appLabel: string;
+  launchedAt: number;
+  txRef: string;
+}
+
+interface PersistedCheckoutDraft {
+  form: CustomerDetails;
+  selectedAddressId: string;
+  paymentMethod: PaymentMethod;
+  paymentReference: string;
+  upiLaunch: UpiLaunchState | null;
+}
+
+function getDraftStorageKey(uid: string): string {
+  return `nexa_checkout_draft_${uid}`;
+}
 
 export function CheckoutPage() {
   const { user, profile, authReady, sendVerification, refreshUserSession } = useAuth();
@@ -62,6 +101,16 @@ export function CheckoutPage() {
     pinCode: '',
     instructions: '',
   });
+
+  const [deliveryErrors, setDeliveryErrors] = useState<Partial<Record<DeliveryFieldKey, string>>>({});
+  const [upiLaunch, setUpiLaunch] = useState<UpiLaunchState | null>(null);
+  const [returnedFromApp, setReturnedFromApp] = useState(false);
+  const draftRestoredRef = useRef(false);
+  const paymentRefInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [sessionTxRef] = useState(
+    () => `NXA${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+  );
 
   const firstCartProduct = products.find((p) => p.productId === cart[0]?.productId);
   const cartSellerUid = (cart[0]?.sellerUid || firstCartProduct?.sellerUid || '').trim();
@@ -103,6 +152,35 @@ export function CheckoutPage() {
     setQrImgError(false);
   }, [qrImageUrl]);
 
+  // Restore draft if mobile browser refreshed while user was inside UPI app
+  useEffect(() => {
+    if (!authReady || !user || draftRestoredRef.current) return;
+    draftRestoredRef.current = true;
+    try {
+      const raw = sessionStorage.getItem(getDraftStorageKey(user.uid));
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Partial<PersistedCheckoutDraft>;
+      if (parsed.form) {
+        setForm((prev) => ({ ...prev, ...parsed.form }));
+      }
+      if (parsed.selectedAddressId) {
+        setSelectedAddressId(parsed.selectedAddressId);
+      }
+      if (parsed.paymentMethod === 'cod' || parsed.paymentMethod === 'upi_qr') {
+        setPaymentMethod(parsed.paymentMethod);
+      }
+      if (typeof parsed.paymentReference === 'string') {
+        setPaymentReference(parsed.paymentReference);
+      }
+      if (parsed.upiLaunch && Date.now() - parsed.upiLaunch.launchedAt < 30 * 60 * 1000) {
+        setUpiLaunch(parsed.upiLaunch);
+        setReturnedFromApp(true);
+      }
+    } catch {
+      // Ignore corrupt sessionStorage draft
+    }
+  }, [authReady, user]);
+
   useEffect(() => {
     let cancelled = false;
     if (!cartSellerUid) {
@@ -131,10 +209,10 @@ export function CheckoutPage() {
       setPaymentMethod('upi_qr');
     } else if (!onlineQrConfigured && settings.shippingSettings.codEnabled) {
       setPaymentMethod('cod');
-    } else if (onlineQrConfigured) {
+    } else if (onlineQrConfigured && !upiLaunch) {
       setPaymentMethod('upi_qr');
     }
-  }, [onlineQrConfigured, settings.shippingSettings.codEnabled]);
+  }, [onlineQrConfigured, settings.shippingSettings.codEnabled, upiLaunch]);
 
   useEffect(() => {
     if (!authReady || !user) return;
@@ -150,18 +228,27 @@ export function CheckoutPage() {
         setSavedAddresses(list);
         const def = list.find((a) => a.isDefault) || list[0];
         if (def) {
-          setSelectedAddressId(def.addressId);
-          setForm({
-            fullName: def.fullName,
-            email: def.email,
-            phone: def.phone,
-            addressLine1: def.addressLine1,
-            apartment: def.apartment || '',
-            area: def.area,
-            city: def.city,
-            state: def.state,
-            pinCode: def.pinCode,
-            instructions: def.instructions || '',
+          setSelectedAddressId((prevId) => {
+            if (prevId !== 'new') return prevId;
+            return def.addressId;
+          });
+          setForm((prev) => {
+            // Preserve restored draft address if user already entered street/PIN
+            if (prev.addressLine1.trim() && prev.pinCode.trim()) {
+              return prev;
+            }
+            return {
+              fullName: def.fullName,
+              email: def.email,
+              phone: def.phone,
+              addressLine1: def.addressLine1,
+              apartment: def.apartment || '',
+              area: def.area,
+              city: def.city,
+              state: def.state,
+              pinCode: def.pinCode,
+              instructions: def.instructions || '',
+            };
           });
         }
       })
@@ -170,8 +257,100 @@ export function CheckoutPage() {
       });
   }, [authReady, user, profile]);
 
+  // Detect when user switches back from their mobile UPI app to complete the order
+  useEffect(() => {
+    if (!upiLaunch) return;
+
+    const handleReturnToCheckout = () => {
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      if (Date.now() - upiLaunch.launchedAt < 800) return;
+      setReturnedFromApp(true);
+      setTimeout(() => {
+        paymentRefInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        paymentRefInputRef.current?.focus();
+      }, 150);
+    };
+
+    document.addEventListener('visibilitychange', handleReturnToCheckout);
+    window.addEventListener('focus', handleReturnToCheckout);
+    return () => {
+      document.removeEventListener('visibilitychange', handleReturnToCheckout);
+      window.removeEventListener('focus', handleReturnToCheckout);
+    };
+  }, [upiLaunch]);
+
+  const isDeliveryComplete = useMemo(
+    () => customerAddressSchema.safeParse(form).success,
+    [form],
+  );
+
+  const persistCheckoutDraft = useCallback(
+    (nextLaunch: UpiLaunchState | null) => {
+      if (!user) return;
+      try {
+        const draft: PersistedCheckoutDraft = {
+          form,
+          selectedAddressId,
+          paymentMethod,
+          paymentReference,
+          upiLaunch: nextLaunch,
+        };
+        sessionStorage.setItem(getDraftStorageKey(user.uid), JSON.stringify(draft));
+      } catch {
+        // Ignore quota / privacy mode failures
+      }
+    },
+    [user, form, selectedAddressId, paymentMethod, paymentReference],
+  );
+
+  const clearCheckoutDraft = useCallback(() => {
+    if (!user) return;
+    try {
+      sessionStorage.removeItem(getDraftStorageKey(user.uid));
+    } catch {
+      // Ignore
+    }
+  }, [user]);
+
+  const updateFormField = <K extends DeliveryFieldKey>(key: K, value: CustomerDetails[K]) => {
+    setForm((prev) => ({ ...prev, [key]: value }));
+    if (deliveryErrors[key]) {
+      setDeliveryErrors((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
+    if (fieldError) setFieldError('');
+  };
+
+  const ensureDeliveryComplete = (reasonPrefix?: string): boolean => {
+    const check = validateDeliveryFields(form);
+    if (check.valid) {
+      setDeliveryErrors({});
+      return true;
+    }
+    setDeliveryErrors(check.fieldErrors);
+    setFieldError(
+      reasonPrefix
+        ? `${reasonPrefix} ${check.firstMessage || 'Complete all required delivery fields.'}`
+        : check.firstMessage || 'Please complete all required delivery fields.',
+    );
+    if (check.firstErrorField) {
+      const el = document.getElementById(FIELD_DOM_IDS[check.firstErrorField]);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.focus();
+      }
+    }
+    notify('error', 'Please fill all required delivery fields first.');
+    return false;
+  };
+
   const handleSelectSavedAddress = (addrId: string) => {
     setSelectedAddressId(addrId);
+    setDeliveryErrors({});
+    setFieldError('');
     if (addrId === 'new') {
       setForm({
         fullName: profile?.fullName || user?.displayName || '',
@@ -304,11 +483,65 @@ export function CheckoutPage() {
         accountName: sellerPaymentProfile?.accountName || cartSellerName || settings.storeName || 'NEXA Store',
         amount: onlinePreviewTotals.total,
         note: `${settings.storeName || 'NEXA Store'} Order`,
+        transactionRef: sessionTxRef,
       })
     : null;
 
+  const handleLaunchUpiApp = (uri: string, appLabel: string) => {
+    setFieldError('');
+    if (!ensureDeliveryComplete('Complete your delivery details before paying online:')) {
+      return;
+    }
+    const nextLaunch: UpiLaunchState = {
+      appLabel,
+      launchedAt: Date.now(),
+      txRef: sessionTxRef,
+    };
+    setUpiLaunch(nextLaunch);
+    setReturnedFromApp(false);
+    persistCheckoutDraft(nextLaunch);
+    notify('info', `Opening ${appLabel} with ${formatCurrencyINR(onlinePreviewTotals.total)} pre-filled...`);
+    window.location.href = uri;
+  };
+
+  const handleLaunchPaymentLink = (url: string) => {
+    setFieldError('');
+    if (!ensureDeliveryComplete('Complete your delivery details before opening the payment page:')) {
+      return;
+    }
+    const nextLaunch: UpiLaunchState = {
+      appLabel: 'Seller Payment Page',
+      launchedAt: Date.now(),
+      txRef: sessionTxRef,
+    };
+    setUpiLaunch(nextLaunch);
+    setReturnedFromApp(false);
+    persistCheckoutDraft(nextLaunch);
+    window.location.assign(url);
+  };
+
+  const handlePasteUtrFromClipboard = async () => {
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (!text) {
+        notify('info', 'Clipboard is empty. Please enter your 12-digit UTR number.');
+        paymentRefInputRef.current?.focus();
+        return;
+      }
+      setPaymentReference(text);
+      setFieldError('');
+      notify('success', 'UTR pasted. Tap Complete Order to finish.');
+    } catch {
+      notify('info', 'Tap inside the UTR field and paste manually.');
+      paymentRefInputRef.current?.focus();
+    }
+  };
+
   const handleCopyUpi = async () => {
     if (!upiId) return;
+    if (!ensureDeliveryComplete('Please fill your delivery details first:')) {
+      return;
+    }
     try {
       await navigator.clipboard.writeText(upiId);
       setCopiedUpi(true);
@@ -330,13 +563,16 @@ export function CheckoutPage() {
     }
   };
 
-  const handlePlaceOrder = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handlePlaceOrder = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     setFieldError('');
+
+    if (!ensureDeliveryComplete()) {
+      return;
+    }
 
     const parsedAddr = customerAddressSchema.safeParse(form);
     if (!parsedAddr.success) {
-      setFieldError(parsedAddr.error.issues[0]?.message || 'Please complete all required delivery fields.');
       return;
     }
 
@@ -354,10 +590,12 @@ export function CheckoutPage() {
     if (paymentMethod === 'upi_qr') {
       const parsedRef = paymentReferenceSchema.safeParse(trimmedRef);
       if (!parsedRef.success) {
-        setFieldError(
+        const msg =
           parsedRef.error.issues[0]?.message ||
-            'Enter a valid 10–64 character UPI UTR or bank transaction ID.',
-        );
+          'Enter a valid 10–64 character UPI UTR or bank transaction ID after paying.';
+        setFieldError(msg);
+        paymentRefInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        paymentRefInputRef.current?.focus();
         return;
       }
     }
@@ -435,6 +673,7 @@ export function CheckoutPage() {
         }),
       }).catch(() => null);
 
+      clearCheckoutDraft();
       await clearCart();
       await refreshCatalog();
       notify('success', `Order ${resolvedOrder.orderId} submitted.`);
@@ -446,6 +685,13 @@ export function CheckoutPage() {
   };
 
   const noPaymentMethodsAvailable = !settings.shippingSettings.codEnabled && !onlineQrConfigured;
+
+  const inputClass = (key: DeliveryFieldKey, extra = '') =>
+    `w-full px-3.5 py-2.5 text-sm border rounded-lg focus:outline-none focus:ring-2 ${
+      deliveryErrors[key]
+        ? 'border-red-400 bg-red-50/40 focus:ring-red-500'
+        : 'border-zinc-200 focus:ring-blue-600'
+    } ${extra}`;
 
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
@@ -498,9 +744,18 @@ export function CheckoutPage() {
 
           {/* Delivery Details */}
           <section className="bg-white border border-zinc-200 rounded-xl p-6 space-y-5">
-            <h2 className="font-display text-base font-semibold text-zinc-900">
-              Delivery Information
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-base font-semibold text-zinc-900">
+                1. Delivery Information
+              </h2>
+              <span
+                className={`text-xs font-medium ${
+                  isDeliveryComplete ? 'text-emerald-700' : 'text-zinc-500'
+                }`}
+              >
+                {isDeliveryComplete ? 'All required fields complete' : '* Required before payment'}
+              </span>
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="sm:col-span-2">
@@ -511,10 +766,13 @@ export function CheckoutPage() {
                   id="chk-name"
                   type="text"
                   value={form.fullName}
-                  onChange={(e) => setForm({ ...form, fullName: e.target.value })}
+                  onChange={(e) => updateFormField('fullName', e.target.value)}
                   required
-                  className="w-full px-3.5 py-2.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className={inputClass('fullName')}
                 />
+                {deliveryErrors.fullName && (
+                  <p className="mt-1 text-xs text-red-600">{deliveryErrors.fullName}</p>
+                )}
               </div>
 
               <div>
@@ -525,10 +783,13 @@ export function CheckoutPage() {
                   id="chk-email"
                   type="email"
                   value={form.email}
-                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                  onChange={(e) => updateFormField('email', e.target.value)}
                   required
-                  className="w-full px-3.5 py-2.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className={inputClass('email')}
                 />
+                {deliveryErrors.email && (
+                  <p className="mt-1 text-xs text-red-600">{deliveryErrors.email}</p>
+                )}
               </div>
 
               <div>
@@ -539,11 +800,14 @@ export function CheckoutPage() {
                   id="chk-phone"
                   type="tel"
                   value={form.phone}
-                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  onChange={(e) => updateFormField('phone', e.target.value)}
                   placeholder="+91 98765 43210"
                   required
-                  className="w-full px-3.5 py-2.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className={inputClass('phone')}
                 />
+                {deliveryErrors.phone && (
+                  <p className="mt-1 text-xs text-red-600">{deliveryErrors.phone}</p>
+                )}
               </div>
 
               <div className="sm:col-span-2">
@@ -554,10 +818,13 @@ export function CheckoutPage() {
                   id="chk-address"
                   type="text"
                   value={form.addressLine1}
-                  onChange={(e) => setForm({ ...form, addressLine1: e.target.value })}
+                  onChange={(e) => updateFormField('addressLine1', e.target.value)}
                   required
-                  className="w-full px-3.5 py-2.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className={inputClass('addressLine1')}
                 />
+                {deliveryErrors.addressLine1 && (
+                  <p className="mt-1 text-xs text-red-600">{deliveryErrors.addressLine1}</p>
+                )}
               </div>
 
               <div>
@@ -568,8 +835,8 @@ export function CheckoutPage() {
                   id="chk-apt"
                   type="text"
                   value={form.apartment || ''}
-                  onChange={(e) => setForm({ ...form, apartment: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  onChange={(e) => updateFormField('apartment', e.target.value)}
+                  className={inputClass('apartment')}
                 />
               </div>
 
@@ -581,10 +848,13 @@ export function CheckoutPage() {
                   id="chk-area"
                   type="text"
                   value={form.area}
-                  onChange={(e) => setForm({ ...form, area: e.target.value })}
+                  onChange={(e) => updateFormField('area', e.target.value)}
                   required
-                  className="w-full px-3.5 py-2.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className={inputClass('area')}
                 />
+                {deliveryErrors.area && (
+                  <p className="mt-1 text-xs text-red-600">{deliveryErrors.area}</p>
+                )}
               </div>
 
               <div>
@@ -595,10 +865,13 @@ export function CheckoutPage() {
                   id="chk-city"
                   type="text"
                   value={form.city}
-                  onChange={(e) => setForm({ ...form, city: e.target.value })}
+                  onChange={(e) => updateFormField('city', e.target.value)}
                   required
-                  className="w-full px-3.5 py-2.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className={inputClass('city')}
                 />
+                {deliveryErrors.city && (
+                  <p className="mt-1 text-xs text-red-600">{deliveryErrors.city}</p>
+                )}
               </div>
 
               <div>
@@ -609,10 +882,13 @@ export function CheckoutPage() {
                   id="chk-state"
                   type="text"
                   value={form.state}
-                  onChange={(e) => setForm({ ...form, state: e.target.value })}
+                  onChange={(e) => updateFormField('state', e.target.value)}
                   required
-                  className="w-full px-3.5 py-2.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className={inputClass('state')}
                 />
+                {deliveryErrors.state && (
+                  <p className="mt-1 text-xs text-red-600">{deliveryErrors.state}</p>
+                )}
               </div>
 
               <div>
@@ -624,11 +900,14 @@ export function CheckoutPage() {
                   type="text"
                   inputMode="numeric"
                   value={form.pinCode}
-                  onChange={(e) => setForm({ ...form, pinCode: e.target.value })}
+                  onChange={(e) => updateFormField('pinCode', e.target.value)}
                   placeholder="560001"
                   required
-                  className="w-full px-3.5 py-2.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 tabular-nums"
+                  className={inputClass('pinCode', 'tabular-nums')}
                 />
+                {deliveryErrors.pinCode && (
+                  <p className="mt-1 text-xs text-red-600">{deliveryErrors.pinCode}</p>
+                )}
               </div>
 
               <div className="sm:col-span-2">
@@ -639,8 +918,8 @@ export function CheckoutPage() {
                   id="chk-notes"
                   type="text"
                   value={form.instructions || ''}
-                  onChange={(e) => setForm({ ...form, instructions: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-sm border border-zinc-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  onChange={(e) => updateFormField('instructions', e.target.value)}
+                  className={inputClass('instructions')}
                 />
               </div>
             </div>
@@ -661,7 +940,9 @@ export function CheckoutPage() {
           {/* Payment Method */}
           <section className="bg-white border border-zinc-200 rounded-xl p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-base font-semibold text-zinc-900">Payment Method</h2>
+              <h2 className="font-display text-base font-semibold text-zinc-900">
+                2. Payment Method
+              </h2>
               {onlinePreviewTotals.onlineDiscount > 0 && (
                 <span className="text-xs font-semibold text-emerald-700 tabular-nums">
                   Save {formatCurrencyINR(onlinePreviewTotals.onlineDiscount)} by paying online
@@ -670,7 +951,7 @@ export function CheckoutPage() {
             </div>
 
             <div className="space-y-3">
-              {/* Admin-Configured Online Payment (Single-Phone 1-Tap UPI + Copy UPI + Payment Link + QR) */}
+              {/* Online UPI App Redirect + UTR Confirmation */}
               <div
                 className={`rounded-lg border transition-colors ${
                   !onlineQrConfigured
@@ -717,7 +998,7 @@ export function CheckoutPage() {
                       </p>
                     ) : (
                       <p className="mt-1 text-xs text-zinc-500">
-                        Pay directly on this phone using Google Pay, PhonePe, Paytm, UPI ID copy, or scan QR from another device.
+                        Redirects straight into Google Pay, PhonePe, Paytm, or any UPI app on this phone with exact amount pre-filled.
                       </p>
                     )}
                   </div>
@@ -725,6 +1006,15 @@ export function CheckoutPage() {
 
                 {onlineQrConfigured && paymentMethod === 'upi_qr' && (
                   <div className="px-4 pb-5 pt-3 border-t border-blue-200/70 space-y-5">
+                    {!isDeliveryComplete && (
+                      <div className="flex items-start gap-2.5 p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                        <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <span>
+                          Complete all required (<span className="font-semibold">*</span>) delivery fields above first. Tapping any payment app will verify your delivery address before redirecting.
+                        </span>
+                      </div>
+                    )}
+
                     {/* Single-Phone Fast Pay Controls */}
                     <div className="bg-white border border-zinc-200 rounded-lg p-4 space-y-4">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-zinc-100">
@@ -732,7 +1022,7 @@ export function CheckoutPage() {
                           <p className="text-[11px] uppercase tracking-wider text-zinc-500">
                             Step 1 · Pay {sellerPaymentProfile?.accountName || cartSellerName || 'Seller'}
                           </p>
-                          <div className="mt-0.5 flex items-center gap-2">
+                          <div className="mt-0.5 flex items-center gap-2 flex-wrap">
                             <span className="text-lg font-semibold text-zinc-900 tabular-nums">
                               {formatCurrencyINR(estimate.total)}
                             </span>
@@ -757,45 +1047,56 @@ export function CheckoutPage() {
                         </button>
                       </div>
 
-                      {/* 1-Tap Same-Phone UPI Launchers */}
+                      {/* 1-Tap Same-Phone UPI Launchers (Strict Delivery Gate) */}
                       {upiLinks && (
                         <div className="space-y-3">
-                          <p className="text-xs font-medium text-zinc-800">
-                            Paying on this phone? Open a UPI app directly (no 2nd phone needed):
-                          </p>
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs font-medium text-zinc-800">
+                              Pay directly on this phone (exact amount {formatCurrencyINR(estimate.total)} pre-filled):
+                            </p>
+                          </div>
 
-                          <a
-                            href={upiLinks.generic}
-                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 transition-colors"
+                          <button
+                            type="button"
+                            onClick={() => handleLaunchUpiApp(upiLinks.generic, 'your UPI app')}
+                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-medium bg-zinc-900 text-white rounded-lg hover:bg-zinc-800 transition-colors"
                           >
                             <Smartphone className="w-4 h-4" />
-                            <span>Pay {formatCurrencyINR(estimate.total)} via Any UPI App</span>
-                          </a>
+                            <span>Pay {formatCurrencyINR(estimate.total)} via Phone UPI App</span>
+                            <ArrowRight className="w-4 h-4" />
+                          </button>
 
                           <div className="grid grid-cols-3 gap-2">
-                            <a
-                              href={upiLinks.gpay}
+                            <button
+                              type="button"
+                              onClick={() => handleLaunchUpiApp(upiLinks.gpay, 'Google Pay')}
                               className="inline-flex items-center justify-center px-3 py-2 text-xs font-medium border border-zinc-200 rounded-lg bg-white text-zinc-800 hover:bg-zinc-50 whitespace-nowrap"
                             >
                               Google Pay
-                            </a>
-                            <a
-                              href={upiLinks.phonepe}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleLaunchUpiApp(upiLinks.phonepe, 'PhonePe')}
                               className="inline-flex items-center justify-center px-3 py-2 text-xs font-medium border border-zinc-200 rounded-lg bg-white text-zinc-800 hover:bg-zinc-50 whitespace-nowrap"
                             >
                               PhonePe
-                            </a>
-                            <a
-                              href={upiLinks.paytm}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleLaunchUpiApp(upiLinks.paytm, 'Paytm')}
                               className="inline-flex items-center justify-center px-3 py-2 text-xs font-medium border border-zinc-200 rounded-lg bg-white text-zinc-800 hover:bg-zinc-50 whitespace-nowrap"
                             >
                               Paytm
-                            </a>
+                            </button>
                           </div>
+
+                          <p className="text-[11px] text-zinc-500 leading-relaxed">
+                            Your delivery address is saved before opening the app. Complete your UPI PIN payment in the app, then return to this tab to confirm your UTR and complete the order.
+                          </p>
 
                           <div className="pt-1">
                             <p className="text-[11px] uppercase tracking-wider text-zinc-500">
-                              Or Copy UPI ID &amp; Pay in Your App
+                              Or Copy UPI ID &amp; Pay Manually
                             </p>
                             <div className="mt-1.5 flex items-center gap-2 flex-wrap">
                               <code className="px-2.5 py-1.5 text-xs font-mono bg-zinc-100 border border-zinc-200 rounded text-zinc-900 break-all">
@@ -818,18 +1119,17 @@ export function CheckoutPage() {
                         </div>
                       )}
 
-                      {/* Optional Hosted Payment Link */}
+                      {/* Optional Hosted Payment Link (Also Gated on Delivery Fields) */}
                       {safePaymentLink && (
                         <div className="pt-2 border-t border-zinc-100">
-                          <a
-                            href={safePaymentLink}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                          <button
+                            type="button"
+                            onClick={() => handleLaunchPaymentLink(safePaymentLink)}
                             className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium border border-blue-600 text-blue-700 bg-blue-50/40 rounded-lg hover:bg-blue-50 transition-colors"
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
                             <span>Pay via Seller Payment Page ({formatCurrencyINR(estimate.total)})</span>
-                          </a>
+                          </button>
                         </div>
                       )}
 
@@ -851,7 +1151,7 @@ export function CheckoutPage() {
                               <span>Scan with another phone or download QR</span>
                             </div>
                             <p className="text-xs text-zinc-500 leading-relaxed">
-                              On a computer? Scan this QR directly. On a single phone without UPI ID app-launch, download the QR in one tap and pick &ldquo;Upload from Gallery&rdquo; in Paytm, PhonePe, or GPay.
+                              On a computer? Scan this QR directly. On a single phone, tap Pay via Phone UPI App above or download the QR to upload in Paytm, PhonePe, or GPay.
                             </p>
                             <a
                               href={qrImageUrl}
@@ -872,27 +1172,71 @@ export function CheckoutPage() {
                       )}
                     </div>
 
-                    {/* Step 2: Transaction Reference */}
-                    <div>
-                      <label
-                        htmlFor="chk-payment-ref"
-                        className="block text-xs font-medium text-zinc-800 mb-1"
-                      >
-                        Step 2 · UTR / Transaction Reference Number *
-                      </label>
-                      <input
-                        id="chk-payment-ref"
-                        type="text"
-                        value={paymentReference}
-                        onChange={(e) => setPaymentReference(e.target.value)}
-                        placeholder="e.g. 412345678901 or Paytm Ref ID"
-                        maxLength={128}
-                        required={paymentMethod === 'upi_qr'}
-                        className="w-full px-3.5 py-2.5 text-sm bg-white border border-zinc-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
-                      />
-                      <p className="mt-1 text-[11px] text-zinc-500">
-                        Complete your payment first, then paste the 12-digit UTR / transaction number so the seller can verify and ship your order.
-                      </p>
+                    {/* Step 2: Post-App Return UTR Confirmation */}
+                    <div
+                      className={`rounded-lg border p-4 space-y-3 transition-colors ${
+                        returnedFromApp
+                          ? 'bg-emerald-50/70 border-emerald-300'
+                          : 'bg-white border-zinc-200'
+                      }`}
+                    >
+                      {returnedFromApp && upiLaunch && (
+                        <div className="flex items-start gap-2 text-xs text-emerald-800 font-medium">
+                          <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                          <span>
+                            Welcome back from {upiLaunch.appLabel}! Paste your 12-digit UTR / Reference ID below and tap Complete Order.
+                          </span>
+                        </div>
+                      )}
+
+                      <div>
+                        <label
+                          htmlFor="chk-payment-ref"
+                          className="block text-xs font-medium text-zinc-800 mb-1"
+                        >
+                          Step 2 · UTR / Transaction Reference Number *
+                        </label>
+                        <div className="flex gap-2">
+                          <input
+                            ref={paymentRefInputRef}
+                            id="chk-payment-ref"
+                            type="text"
+                            value={paymentReference}
+                            onChange={(e) => {
+                              setPaymentReference(e.target.value);
+                              if (fieldError) setFieldError('');
+                            }}
+                            placeholder="e.g. 412345678901 or Paytm Ref ID"
+                            maxLength={128}
+                            required={paymentMethod === 'upi_qr'}
+                            className="flex-1 min-w-0 px-3.5 py-2.5 text-sm bg-white border border-zinc-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handlePasteUtrFromClipboard()}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border border-zinc-300 rounded-lg bg-white text-zinc-800 hover:bg-zinc-50 shrink-0 whitespace-nowrap"
+                          >
+                            <ClipboardPaste className="w-3.5 h-3.5" />
+                            <span>Paste UTR</span>
+                          </button>
+                        </div>
+                        <p className="mt-1.5 text-[11px] text-zinc-500">
+                          After completing PIN payment in your UPI app, copy the 12-digit UTR / transaction ID so the seller verifies genuine settlement and prevents fake paid orders.
+                        </p>
+                      </div>
+
+                      {upiLaunch && (
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => void handlePlaceOrder()}
+                          className="w-full py-2.5 px-4 text-sm font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition-colors disabled:opacity-60"
+                        >
+                          {submitting
+                            ? 'Confirming & Placing Order...'
+                            : `Confirm UTR & Complete Order (${formatCurrencyINR(estimate.total)})`}
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
