@@ -24,6 +24,7 @@
     "firebase": "^13.5.1",
     "firebase-admin": "^14.7.0",
     "helmet": "^9.0.0",
+    "jsqr": "^1.4.0",
     "lucide-react": "^0.546.0",
     "nodemailer": "^10.6.7",
     "react": "^19.0.1",

@@ -140,6 +140,7 @@
         "customerDetails": { "type": "object" },
         "itemsSnapshot": { "type": "array" },
         "subtotal": { "type": "number" },
+        "onlineDiscount": { "type": "number" },
         "shipping": { "type": "number" },
         "tax": { "type": "number" },
         "total": { "type": "number" },
@@ -171,6 +172,10 @@
         "accountName": { "type": "string", "maxLength": 120 },
         "upiId": { "type": "string", "maxLength": 120 },
         "qrCodeImage": { "type": "string", "maxLength": 250000 },
+        "paymentLink": { "type": "string", "maxLength": 400 },
+        "onlineDiscountType": { "type": "string", "enum": ["none", "percent", "flat"] },
+        "onlineDiscountValue": { "type": "number" },
+        "onlineDiscountMax": { "type": "number" },
         "instructions": { "type": "string", "maxLength": 1000 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

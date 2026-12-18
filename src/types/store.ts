@@ -116,6 +116,8 @@ export interface OrderStatusHistoryEntry {
   timestamp: string;
 }
 
+export type OnlineDiscountType = 'none' | 'percent' | 'flat';
+
 export interface Order {
   orderId: string;
   userId: string;
@@ -125,6 +127,7 @@ export interface Order {
   customerDetails: CustomerDetails;
   itemsSnapshot: OrderItemSnapshot[];
   subtotal: number;
+  onlineDiscount?: number;
   shipping: number;
   tax: number;
   total: number;
@@ -157,6 +160,10 @@ export interface OnlinePaymentSettings {
   upiId: string;
   accountName: string;
   qrCodeImage: string;
+  paymentLink?: string;
+  onlineDiscountType?: OnlineDiscountType;
+  onlineDiscountValue?: number;
+  onlineDiscountMax?: number;
   instructions: string;
 }
 

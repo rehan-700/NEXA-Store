@@ -7,7 +7,7 @@ import {
   getMillis,
   seedSampleCatalogByAdmin,
 } from '../../lib/storeService';
-import { formatCurrencyINR } from '../../utils/commerce';
+import { formatCurrencyINR, formatOnlineDiscountLabel } from '../../utils/commerce';
 import { getSafeErrorMessage } from '../../utils/security';
 import type { AdminPaymentProfile, Order, Product } from '../../types/store';
 
@@ -37,8 +37,11 @@ export function AdminOverview({
 
   const onlineQrReady = Boolean(
     paymentProfile?.enabled &&
-      (paymentProfile.qrCodeImage?.trim() || paymentProfile.upiId?.trim()),
+      (paymentProfile.qrCodeImage?.trim() ||
+        paymentProfile.upiId?.trim() ||
+        paymentProfile.paymentLink?.trim()),
   );
+  const onlineDiscountText = formatOnlineDiscountLabel(paymentProfile || undefined);
 
   const legacyUnownedProducts = isOwner ? products.filter((p) => !p.sellerUid) : [];
   const buyersCount = new Set(
@@ -178,8 +181,8 @@ export function AdminOverview({
               <p className="font-semibold text-zinc-900">My Online Payment (UPI / QR)</p>
               <p className={onlineQrReady ? 'text-emerald-700 font-medium' : 'text-amber-700'}>
                 {onlineQrReady
-                  ? `Active (${paymentProfile?.methodLabel || 'UPI / QR'})`
-                  : 'Not configured yet — online QR checkout is disabled for your products until you add your own QR or UPI ID.'}
+                  ? `Active (${paymentProfile?.methodLabel || 'UPI / QR'})${onlineDiscountText ? ` · ${onlineDiscountText}` : ''}`
+                  : 'Not configured yet — online payment is disabled for your products until you add your UPI ID, QR, or payment link.'}
               </p>
             </div>
             <button

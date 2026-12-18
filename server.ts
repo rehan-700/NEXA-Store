@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { calculateOrderTotals, roundCurrency } from './src/utils/commerce.ts';
 import { extractEmailDomain, isValidRealEmail } from './src/utils/security.ts';
 import { checkoutCalculateSchema, ID_PATTERN } from './src/utils/validation.ts';
-import type { OrderItemSnapshot, ShippingSettings } from './src/types/store.ts';
+import type { OnlineDiscountType, OrderItemSnapshot, PaymentMethod, ShippingSettings } from './src/types/store.ts';
 
 interface FirebaseAppletConfig {
   projectId: string;
@@ -160,6 +160,7 @@ async function isVerifiedAdminCaller(authUser: NonNullable<AuthenticatedRequest[
 async function computeAuthoritativeCheckout(
   items: { productId: string; quantity: number; selectedVariations?: Record<string, string> }[],
   idToken: string,
+  paymentMethod: PaymentMethod = 'cod',
 ) {
   let shippingSettings = DEFAULT_SHIPPING_SETTINGS;
   try {
@@ -245,7 +246,31 @@ async function computeAuthoritativeCheckout(
     });
   }
 
-  const totals = calculateOrderTotals(itemsSnapshot, shippingSettings);
+  let onlineDiscountConfig:
+    | { onlineDiscountType?: OnlineDiscountType; onlineDiscountValue?: number; onlineDiscountMax?: number }
+    | undefined;
+  if (paymentMethod === 'upi_qr' && orderSellerUid && orderSellerUid !== 'legacy_store') {
+    try {
+      const paymentProfile = await fetchFirestoreDocument('adminPaymentProfiles', orderSellerUid, idToken);
+      if (paymentProfile && paymentProfile.enabled === true) {
+        onlineDiscountConfig = {
+          onlineDiscountType:
+            paymentProfile.onlineDiscountType === 'percent' || paymentProfile.onlineDiscountType === 'flat'
+              ? paymentProfile.onlineDiscountType
+              : 'none',
+          onlineDiscountValue: Number(paymentProfile.onlineDiscountValue ?? 0),
+          onlineDiscountMax: Number(paymentProfile.onlineDiscountMax ?? 0),
+        };
+      }
+    } catch {
+      // No seller payment profile discount configured
+    }
+  }
+
+  const totals = calculateOrderTotals(itemsSnapshot, shippingSettings, {
+    paymentMethod,
+    onlineDiscountConfig,
+  });
   return {
     sellerUid: orderSellerUid,
     sellerEmail: orderSellerEmail,
@@ -403,7 +428,11 @@ async function createServer() {
     }
 
     try {
-      const calculated = await computeAuthoritativeCheckout(parsed.data.items, req.authUser.idToken);
+      const calculated = await computeAuthoritativeCheckout(
+        parsed.data.items,
+        req.authUser.idToken,
+        parsed.data.paymentMethod,
+      );
       const orderId = `NX-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
       const serverVerificationToken = signOrderVerificationPayload({
         uid: req.authUser.uid,

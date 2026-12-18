@@ -214,6 +214,12 @@ export function OrderConfirmationPage() {
             <span>Subtotal</span>
             <span className="tabular-nums">{formatCurrencyINR(order.subtotal)}</span>
           </div>
+          {order.onlineDiscount && order.onlineDiscount > 0 ? (
+            <div className="flex justify-between text-emerald-700 font-medium">
+              <span>Online Payment Discount</span>
+              <span className="tabular-nums">−{formatCurrencyINR(order.onlineDiscount)}</span>
+            </div>
+          ) : null}
           <div className="flex justify-between text-zinc-600">
             <span>Shipping</span>
             <span className="tabular-nums">

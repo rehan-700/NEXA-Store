@@ -146,9 +146,40 @@ test('Zod validation schemas reject fake emails, fake addresses, fake payment re
     accountName: 'Store One',
     upiId: 'storeone@paytm',
     qrCodeImage: '',
+    paymentLink: 'https://rzp.io/i/storeone',
+    onlineDiscountType: 'percent',
+    onlineDiscountValue: 10,
+    onlineDiscountMax: 200,
     instructions: 'Pay and submit UTR',
   });
   assert.equal(validUpiProfile.success, true);
+
+  const excessiveDiscountProfile = adminPaymentProfileSchema.safeParse({
+    enabled: true,
+    methodLabel: 'UPI',
+    accountName: 'Store One',
+    upiId: 'storeone@paytm',
+    qrCodeImage: '',
+    onlineDiscountType: 'percent',
+    onlineDiscountValue: 95,
+    instructions: 'Pay here',
+  });
+  assert.equal(excessiveDiscountProfile.success, false);
+
+  const httpPaymentLinkProfile = adminPaymentProfileSchema.safeParse({
+    enabled: true,
+    methodLabel: 'UPI',
+    accountName: 'Store One',
+    upiId: 'storeone@paytm',
+    qrCodeImage: '',
+    paymentLink: 'http://insecure.example/pay',
+    instructions: 'Pay here',
+  });
+  assert.equal(httpPaymentLinkProfile.success, false);
+
+  assert.match(rulesText, /function orderOnlineDiscount\(data\)/);
+  assert.match(rulesText, /data\.paymentMethod == 'upi_qr' \|\| orderOnlineDiscount\(data\) == 0/);
+  assert.match(rulesText, /data\.total >= \(data\.subtotal - orderOnlineDiscount\(data\) \+ data\.shipping \+ data\.tax - 0\.05\)/);
 
   const negativeStock = productSchema.safeParse({
     name: 'Test Item',

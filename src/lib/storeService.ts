@@ -452,6 +452,7 @@ export async function requestOrderCancellation(orderId: string, reason: string) 
 
 export async function computeAuthoritativeOrderFromFirestore(
   items: { productId: string; quantity: number; selectedVariations?: Record<string, string> }[],
+  paymentMethod: PaymentMethod = 'cod',
 ): Promise<{
   orderId: string;
   sellerUid: string;
@@ -459,6 +460,7 @@ export async function computeAuthoritativeOrderFromFirestore(
   sellerName?: string;
   itemsSnapshot: OrderItemSnapshot[];
   subtotal: number;
+  onlineDiscount: number;
   shipping: number;
   tax: number;
   total: number;
@@ -513,7 +515,21 @@ export async function computeAuthoritativeOrderFromFirestore(
     });
   }
 
-  const totals = calculateOrderTotals(itemsSnapshot, liveSettings.shippingSettings);
+  let sellerProfile: AdminPaymentProfile | null = null;
+  if (paymentMethod === 'upi_qr' && orderSellerUid && orderSellerUid !== 'legacy_store') {
+    sellerProfile = await fetchAdminPaymentProfile(orderSellerUid).catch(() => null);
+  }
+
+  const totals = calculateOrderTotals(itemsSnapshot, liveSettings.shippingSettings, {
+    paymentMethod,
+    onlineDiscountConfig: sellerProfile?.enabled
+      ? {
+          onlineDiscountType: sellerProfile.onlineDiscountType,
+          onlineDiscountValue: sellerProfile.onlineDiscountValue,
+          onlineDiscountMax: sellerProfile.onlineDiscountMax,
+        }
+      : undefined,
+  });
   const randBytes = new Uint8Array(3);
   crypto.getRandomValues(randBytes);
   const hexSuffix = Array.from(randBytes)
@@ -528,6 +544,7 @@ export async function computeAuthoritativeOrderFromFirestore(
     sellerName: orderSellerName,
     itemsSnapshot,
     subtotal: totals.subtotal,
+    onlineDiscount: totals.onlineDiscount,
     shipping: totals.shipping,
     tax: totals.tax,
     total: totals.total,
@@ -544,6 +561,7 @@ export async function placeVerifiedOrderInFirestore(params: {
   customerDetails: CustomerDetails;
   itemsSnapshot: OrderItemSnapshot[];
   subtotal: number;
+  onlineDiscount?: number;
   shipping: number;
   tax: number;
   total: number;
@@ -570,6 +588,11 @@ export async function placeVerifiedOrderInFirestore(params: {
     ...(params.customerDetails.instructions ? { instructions: params.customerDetails.instructions } : {}),
   };
 
+  const discountAmount =
+    params.paymentMethod === 'upi_qr' && params.onlineDiscount && params.onlineDiscount > 0
+      ? roundCurrency(params.onlineDiscount)
+      : 0;
+
   const orderDoc = {
     orderId: params.orderId,
     userId: params.userId,
@@ -579,6 +602,7 @@ export async function placeVerifiedOrderInFirestore(params: {
     customerDetails: cleanCustomer,
     itemsSnapshot: params.itemsSnapshot,
     subtotal: params.subtotal,
+    ...(discountAmount > 0 ? { onlineDiscount: discountAmount } : {}),
     shipping: params.shipping,
     tax: params.tax,
     total: params.total,
@@ -844,6 +868,18 @@ export async function saveAdminPaymentProfile(
   payload: Omit<AdminPaymentProfile, 'adminUid' | 'adminEmail' | 'updatedAt'>,
 ) {
   const path = `adminPaymentProfiles/${adminUid}`;
+  const discountType =
+    payload.onlineDiscountType === 'percent' || payload.onlineDiscountType === 'flat'
+      ? payload.onlineDiscountType
+      : 'none';
+  const discountValue =
+    discountType === 'none'
+      ? 0
+      : Math.max(0, roundCurrency(Number(payload.onlineDiscountValue ?? 0)));
+  const discountMax =
+    discountType === 'percent'
+      ? Math.max(0, roundCurrency(Number(payload.onlineDiscountMax ?? 0)))
+      : 0;
   try {
     await setDoc(doc(db, 'adminPaymentProfiles', adminUid), {
       adminUid,
@@ -853,10 +889,18 @@ export async function saveAdminPaymentProfile(
       accountName: payload.accountName.trim().slice(0, 120),
       upiId: payload.upiId.trim().slice(0, 120),
       qrCodeImage: payload.qrCodeImage.trim().slice(0, 250000),
+      paymentLink: (payload.paymentLink || '').trim().slice(0, 400),
+      onlineDiscountType: discountType,
+      onlineDiscountValue: discountValue,
+      onlineDiscountMax: discountMax,
       instructions: payload.instructions.trim().slice(0, 1000),
       updatedAt: serverTimestamp(),
     });
-    await recordAdminAuditLog('UPDATE_PAYMENT_PROFILE', path, payload.methodLabel);
+    await recordAdminAuditLog(
+      'UPDATE_PAYMENT_PROFILE',
+      path,
+      `${payload.methodLabel}${discountType !== 'none' ? ` · Discount: ${discountValue}${discountType === 'percent' ? '%' : ' INR'}` : ''}`,
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

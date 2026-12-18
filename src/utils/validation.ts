@@ -211,19 +211,52 @@ export const checkoutCalculateSchema = z.object({
     )
     .min(1)
     .max(50),
+  paymentMethod: z.enum(['cod', 'upi_qr']).optional().default('cod'),
 });
 
-export const adminPaymentProfileSchema = z.object({
-  enabled: z.boolean(),
-  methodLabel: z.string().trim().min(2, 'Enter a payment method label').max(80),
-  accountName: z.string().trim().min(2, 'Enter payee or store display name').max(120),
-  upiId: z
-    .string()
-    .trim()
-    .max(120)
-    .refine((val) => val === '' || /^[a-zA-Z0-9._\-]{2,}@[a-zA-Z0-9]{2,}$/.test(val), {
-      message: 'Enter a valid UPI ID (e.g. name@paytm or name@okaxis)',
-    }),
-  qrCodeImage: z.string().trim().max(250000),
-  instructions: z.string().trim().max(1000),
-});
+export const adminPaymentProfileSchema = z
+  .object({
+    enabled: z.boolean(),
+    methodLabel: z.string().trim().min(2, 'Enter a payment method label').max(80),
+    accountName: z.string().trim().min(2, 'Enter payee or store display name').max(120),
+    upiId: z
+      .string()
+      .trim()
+      .max(120)
+      .refine((val) => val === '' || /^[a-zA-Z0-9._\-]{2,}@[a-zA-Z0-9]{2,}$/.test(val), {
+        message: 'Enter a valid UPI ID (e.g. name@paytm or name@okaxis)',
+      }),
+    qrCodeImage: z.string().trim().max(250000),
+    paymentLink: z
+      .string()
+      .trim()
+      .max(400)
+      .refine((val) => val === '' || /^https:\/\/[^\s]+$/i.test(val), {
+        message: 'Payment link must start with https://',
+      })
+      .optional()
+      .default(''),
+    onlineDiscountType: z.enum(['none', 'percent', 'flat']).optional().default('none'),
+    onlineDiscountValue: z.number().min(0).max(100000).optional().default(0),
+    onlineDiscountMax: z.number().min(0).max(100000).optional().default(0),
+    instructions: z.string().trim().max(1000),
+  })
+  .superRefine((val, ctx) => {
+    if (val.onlineDiscountType === 'percent') {
+      if (val.onlineDiscountValue <= 0 || val.onlineDiscountValue > 90) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['onlineDiscountValue'],
+          message: 'Online payment percentage discount must be between 1% and 90%.',
+        });
+      }
+    } else if (val.onlineDiscountType === 'flat') {
+      if (val.onlineDiscountValue <= 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['onlineDiscountValue'],
+          message: 'Flat online payment discount must be greater than ₹0.',
+        });
+      }
+    }
+  });

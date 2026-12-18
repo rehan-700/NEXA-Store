@@ -1,4 +1,4 @@
-import type { OrderStatus, ShippingSettings } from '../types/store';
+import type { OnlineDiscountType, OrderStatus, ShippingSettings } from '../types/store';
 
 export const ORDER_STATUS_SEQUENCE: OrderStatus[] = [
   'Order Placed',
@@ -26,8 +26,15 @@ export interface PricedLineItem {
   quantity: number;
 }
 
+export interface OnlineDiscountConfig {
+  onlineDiscountType?: OnlineDiscountType;
+  onlineDiscountValue?: number;
+  onlineDiscountMax?: number;
+}
+
 export interface OrderTotalsBreakdown {
   subtotal: number;
+  onlineDiscount: number;
   shipping: number;
   tax: number;
   total: number;
@@ -38,9 +45,57 @@ export function roundCurrency(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+export function calculateOnlineDiscount(
+  subtotal: number,
+  paymentMethod: 'cod' | 'upi_qr' | string,
+  config?: OnlineDiscountConfig,
+): number {
+  if (paymentMethod !== 'upi_qr' || subtotal <= 1 || !config) {
+    return 0;
+  }
+  const type = config.onlineDiscountType || 'none';
+  const rawValue = Number(config.onlineDiscountValue ?? 0);
+  if (type === 'none' || !Number.isFinite(rawValue) || rawValue <= 0) {
+    return 0;
+  }
+
+  let discount = 0;
+  if (type === 'percent') {
+    const pct = Math.max(0, Math.min(90, rawValue));
+    discount = roundCurrency((subtotal * pct) / 100);
+    const maxCap = Number(config.onlineDiscountMax ?? 0);
+    if (Number.isFinite(maxCap) && maxCap > 0) {
+      discount = Math.min(discount, roundCurrency(maxCap));
+    }
+  } else if (type === 'flat') {
+    discount = roundCurrency(Math.max(0, rawValue));
+  }
+
+  const maxAllowed = Math.max(0, roundCurrency(subtotal - 1));
+  return roundCurrency(Math.min(discount, maxAllowed));
+}
+
+export function formatOnlineDiscountLabel(config?: OnlineDiscountConfig): string {
+  if (!config || !config.onlineDiscountType || config.onlineDiscountType === 'none') {
+    return '';
+  }
+  const val = Number(config.onlineDiscountValue ?? 0);
+  if (!Number.isFinite(val) || val <= 0) return '';
+  if (config.onlineDiscountType === 'percent') {
+    const pct = Math.min(90, Math.round(val * 100) / 100);
+    const cap = Number(config.onlineDiscountMax ?? 0);
+    return cap > 0 ? `${pct}% off (up to ₹${Math.round(cap)})` : `${pct}% extra off`;
+  }
+  return `₹${Math.round(val)} extra off`;
+}
+
 export function calculateOrderTotals(
   items: PricedLineItem[],
   shippingSettings: Pick<ShippingSettings, 'flatShippingFee' | 'freeShippingThreshold' | 'taxRatePercent'>,
+  options?: {
+    paymentMethod?: 'cod' | 'upi_qr' | string;
+    onlineDiscountConfig?: OnlineDiscountConfig;
+  },
 ): OrderTotalsBreakdown {
   const subtotal = roundCurrency(
     items.reduce((sum, item) => {
@@ -53,6 +108,7 @@ export function calculateOrderTotals(
   if (subtotal <= 0) {
     return {
       subtotal: 0,
+      onlineDiscount: 0,
       shipping: 0,
       tax: 0,
       total: 0,
@@ -67,10 +123,16 @@ export function calculateOrderTotals(
 
   const taxRate = Math.max(0, Math.min(100, shippingSettings.taxRatePercent));
   const tax = roundCurrency((subtotal * taxRate) / 100);
-  const total = roundCurrency(subtotal + shipping + tax);
+  const onlineDiscount = calculateOnlineDiscount(
+    subtotal,
+    options?.paymentMethod || 'cod',
+    options?.onlineDiscountConfig,
+  );
+  const total = roundCurrency(Math.max(1, subtotal - onlineDiscount + shipping + tax));
 
   return {
     subtotal,
+    onlineDiscount,
     shipping,
     tax,
     total,
@@ -138,6 +200,76 @@ export function sanitizeImageUrl(url: string | undefined | null): string {
   } catch {
     return '';
   }
+}
+
+export function sanitizePaymentLinkUrl(url: string | undefined | null): string {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+export function parseUpiQrUri(
+  rawText: string,
+): { upiId?: string; accountName?: string; rawUri: string } | null {
+  if (!rawText || typeof rawText !== 'string') return null;
+  const trimmed = rawText.trim();
+  if (!/^upi:\/\/pay\?/i.test(trimmed)) return null;
+  try {
+    const queryStr = trimmed.slice(trimmed.indexOf('?') + 1);
+    const params = new URLSearchParams(queryStr);
+    const pa = (params.get('pa') || '').trim();
+    const pn = (params.get('pn') || '').trim().slice(0, 120);
+    const validUpi = /^[a-zA-Z0-9._\-]{2,}@[a-zA-Z0-9]{2,}$/.test(pa) ? pa : undefined;
+    if (!validUpi) return null;
+    return {
+      upiId: validUpi,
+      ...(pn ? { accountName: pn } : {}),
+      rawUri: trimmed,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function buildUpiPaymentLinks(params: {
+  upiId: string;
+  accountName: string;
+  amount: number;
+  note?: string;
+}): {
+  generic: string;
+  gpay: string;
+  phonepe: string;
+  paytm: string;
+} {
+  const cleanUpi = params.upiId.trim();
+  const cleanName = (params.accountName || 'NEXA Store').trim().slice(0, 80);
+  const formattedAmt = Math.max(1, params.amount).toFixed(2);
+  const queryParts = [
+    `pa=${encodeURIComponent(cleanUpi)}`,
+    `pn=${encodeURIComponent(cleanName)}`,
+    `am=${encodeURIComponent(formattedAmt)}`,
+    'cu=INR',
+  ];
+  if (params.note?.trim()) {
+    queryParts.push(`tn=${encodeURIComponent(params.note.trim().slice(0, 60))}`);
+  }
+  const qs = queryParts.join('&');
+  return {
+    generic: `upi://pay?${qs}`,
+    gpay: `tez://upi/pay?${qs}`,
+    phonepe: `phonepe://pay?${qs}`,
+    paytm: `paytmmp://pay?${qs}`,
+  };
 }
 
 export interface PasswordStrengthResult {

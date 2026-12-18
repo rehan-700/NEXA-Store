@@ -295,6 +295,11 @@ export function AdminOrders({ orders, initialSelectedOrderId, onReload }: AdminO
               <div className="space-y-1">
                 <p className="font-semibold text-zinc-900 mb-1">Financial Summary</p>
                 <p className="text-zinc-600">Subtotal: {formatCurrencyINR(selectedOrder.subtotal)}</p>
+                {selectedOrder.onlineDiscount && selectedOrder.onlineDiscount > 0 ? (
+                  <p className="text-emerald-700 font-medium">
+                    Online Discount: −{formatCurrencyINR(selectedOrder.onlineDiscount)}
+                  </p>
+                ) : null}
                 <p className="text-zinc-600">Shipping: {formatCurrencyINR(selectedOrder.shipping)}</p>
                 <p className="text-zinc-600">Tax: {formatCurrencyINR(selectedOrder.tax)}</p>
                 <p className="font-semibold text-zinc-900">Total: {formatCurrencyINR(selectedOrder.total)}</p>

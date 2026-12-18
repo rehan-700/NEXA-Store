@@ -1,11 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildUpiPaymentLinks,
+  calculateOnlineDiscount,
   calculateOrderTotals,
   canTransitionOrderStatus,
   evaluatePasswordStrength,
+  formatOnlineDiscountLabel,
   getDiscountPercentage,
+  parseUpiQrUri,
   sanitizeImageUrl,
+  sanitizePaymentLinkUrl,
   slugify,
 } from './commerce';
 
@@ -23,6 +28,7 @@ test('calculateOrderTotals calculates subtotal, shipping below threshold, tax, a
   );
 
   assert.equal(result.subtotal, 2499.5);
+  assert.equal(result.onlineDiscount, 0);
   assert.equal(result.shipping, 99);
   assert.equal(result.tax, 449.91);
   assert.equal(result.total, 3048.41);
@@ -40,10 +46,61 @@ test('calculateOrderTotals applies free shipping when threshold is reached', () 
   );
 
   assert.equal(result.subtotal, 3000);
+  assert.equal(result.onlineDiscount, 0);
   assert.equal(result.shipping, 0);
   assert.equal(result.tax, 540);
   assert.equal(result.total, 3540);
   assert.equal(result.freeShippingRemaining, 0);
+});
+
+test('calculateOnlineDiscount applies percent or flat discount ONLY to upi_qr and never to COD', () => {
+  const pctConfig = { onlineDiscountType: 'percent' as const, onlineDiscountValue: 10, onlineDiscountMax: 150 };
+  assert.equal(calculateOnlineDiscount(1000, 'cod', pctConfig), 0);
+  assert.equal(calculateOnlineDiscount(1000, 'upi_qr', pctConfig), 100);
+  assert.equal(calculateOnlineDiscount(5000, 'upi_qr', pctConfig), 150);
+
+  const flatConfig = { onlineDiscountType: 'flat' as const, onlineDiscountValue: 75 };
+  assert.equal(calculateOnlineDiscount(500, 'cod', flatConfig), 0);
+  assert.equal(calculateOnlineDiscount(500, 'upi_qr', flatConfig), 75);
+  // Clamps so subtotal never becomes 0 or negative
+  assert.equal(calculateOnlineDiscount(50, 'upi_qr', flatConfig), 49);
+
+  const totalsOnline = calculateOrderTotals(
+    [{ unitPrice: 1000, quantity: 1 }],
+    { flatShippingFee: 99, freeShippingThreshold: 2999, taxRatePercent: 18 },
+    { paymentMethod: 'upi_qr', onlineDiscountConfig: pctConfig },
+  );
+  assert.equal(totalsOnline.onlineDiscount, 100);
+  assert.equal(totalsOnline.total, 1179);
+
+  assert.equal(formatOnlineDiscountLabel(pctConfig), '10% off (up to ₹150)');
+  assert.equal(formatOnlineDiscountLabel(flatConfig), '₹75 extra off');
+});
+
+test('parseUpiQrUri and buildUpiPaymentLinks handle single-phone UPI payloads safely', () => {
+  const parsed = parseUpiQrUri('upi://pay?pa=merchant@paytm&pn=NEXA%20Store&cu=INR');
+  assert.deepEqual(parsed, {
+    upiId: 'merchant@paytm',
+    accountName: 'NEXA Store',
+    rawUri: 'upi://pay?pa=merchant@paytm&pn=NEXA%20Store&cu=INR',
+  });
+  assert.equal(parseUpiQrUri('https://evil.example/pay'), null);
+  assert.equal(parseUpiQrUri('upi://pay?pa=invalid'), null);
+
+  const links = buildUpiPaymentLinks({
+    upiId: 'merchant@paytm',
+    accountName: 'NEXA Store',
+    amount: 950,
+    note: 'Order 1',
+  });
+  assert.match(links.generic, /^upi:\/\/pay\?pa=merchant%40paytm&pn=NEXA%20Store&am=950\.00&cu=INR/);
+  assert.match(links.gpay, /^tez:\/\/upi\/pay\?/);
+  assert.match(links.phonepe, /^phonepe:\/\/pay\?/);
+  assert.match(links.paytm, /^paytmmp:\/\/pay\?/);
+
+  assert.equal(sanitizePaymentLinkUrl('https://rzp.io/i/abc123'), 'https://rzp.io/i/abc123');
+  assert.equal(sanitizePaymentLinkUrl('http://insecure.example/pay'), '');
+  assert.equal(sanitizePaymentLinkUrl('javascript:alert(1)'), '');
 });
 
 test('getDiscountPercentage computes valid integer percentage or zero', () => {

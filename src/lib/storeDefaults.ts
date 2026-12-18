@@ -20,8 +20,12 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
     upiId: '',
     accountName: 'NEXA Store',
     qrCodeImage: '',
+    paymentLink: '',
+    onlineDiscountType: 'none',
+    onlineDiscountValue: 0,
+    onlineDiscountMax: 0,
     instructions:
-      'Scan the payment QR code using Paytm, PhonePe, Google Pay, or any UPI app, complete the transfer, and enter your UTR / Transaction Reference ID below.',
+      'Tap a UPI app button on this phone or scan the QR code, complete the transfer, and enter your UTR / Transaction Reference ID below.',
   },
   homepageSettings: {
     announcementText: 'Complimentary shipping on orders above ₹2,999 across India.',

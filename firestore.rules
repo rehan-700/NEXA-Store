@@ -196,9 +196,13 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function orderOnlineDiscount(data) {
+      return ('onlineDiscount' in data) ? data.onlineDiscount : 0;
+    }
+
     function isValidOrder(data, orderId) {
       return data.keys().hasAll(['orderId', 'userId', 'sellerUid', 'sellerEmail', 'customerDetails', 'itemsSnapshot', 'subtotal', 'shipping', 'tax', 'total', 'paymentMethod', 'paymentStatus', 'orderStatus', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['orderId', 'userId', 'sellerUid', 'sellerEmail', 'sellerName', 'customerDetails', 'itemsSnapshot', 'subtotal', 'shipping', 'tax', 'total', 'paymentMethod', 'paymentStatus', 'orderStatus', 'paymentMethodLabel', 'paymentReference', 'serverVerificationToken', 'estimatedDelivery', 'internalNotes', 'cancellationRequested', 'cancellationReason', 'statusHistory', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['orderId', 'userId', 'sellerUid', 'sellerEmail', 'sellerName', 'customerDetails', 'itemsSnapshot', 'subtotal', 'onlineDiscount', 'shipping', 'tax', 'total', 'paymentMethod', 'paymentStatus', 'orderStatus', 'paymentMethodLabel', 'paymentReference', 'serverVerificationToken', 'estimatedDelivery', 'internalNotes', 'cancellationRequested', 'cancellationReason', 'statusHistory', 'createdAt', 'updatedAt'])
         && isValidId(data.orderId) && data.orderId == orderId
         && isValidId(data.userId)
         && isValidId(data.sellerUid)
@@ -219,12 +223,30 @@ service cloud.firestore {
         && (!('instructions' in data.customerDetails) || (data.customerDetails.instructions is string && data.customerDetails.instructions.size() <= 300))
         && data.itemsSnapshot is list && data.itemsSnapshot.size() >= 1 && data.itemsSnapshot.size() <= 50
         && data.subtotal is number && data.subtotal > 0
+        && (!('onlineDiscount' in data) || (data.onlineDiscount is number && data.onlineDiscount >= 0 && data.onlineDiscount < data.subtotal))
+        && (data.paymentMethod == 'upi_qr' || orderOnlineDiscount(data) == 0)
+        && (
+          orderOnlineDiscount(data) == 0 || (
+            data.paymentMethod == 'upi_qr'
+            && data.sellerUid != 'legacy_store'
+            && exists(/databases/$(database)/documents/adminPaymentProfiles/$(data.sellerUid))
+            && get(/databases/$(database)/documents/adminPaymentProfiles/$(data.sellerUid)).data.enabled == true
+            && 'onlineDiscountType' in get(/databases/$(database)/documents/adminPaymentProfiles/$(data.sellerUid)).data
+            && 'onlineDiscountValue' in get(/databases/$(database)/documents/adminPaymentProfiles/$(data.sellerUid)).data
+            && get(/databases/$(database)/documents/adminPaymentProfiles/$(data.sellerUid)).data.onlineDiscountValue > 0
+            && (
+              (get(/databases/$(database)/documents/adminPaymentProfiles/$(data.sellerUid)).data.onlineDiscountType == 'flat'
+                && orderOnlineDiscount(data) <= get(/databases/$(database)/documents/adminPaymentProfiles/$(data.sellerUid)).data.onlineDiscountValue + 0.05) ||
+              (get(/databases/$(database)/documents/adminPaymentProfiles/$(data.sellerUid)).data.onlineDiscountType == 'percent'
+                && orderOnlineDiscount(data) <= (data.subtotal * get(/databases/$(database)/documents/adminPaymentProfiles/$(data.sellerUid)).data.onlineDiscountValue / 100.0) + 0.05)
+            )
+          )
+        )
         && data.shipping is number && data.shipping >= 0
         && data.tax is number && data.tax >= 0
-        && data.total is number && data.total > 0
-        && data.total >= data.subtotal
-        && data.total >= (data.subtotal + data.shipping + data.tax - 0.05)
-        && data.total <= (data.subtotal + data.shipping + data.tax + 0.05)
+        && data.total is number && data.total >= 1
+        && data.total >= (data.subtotal - orderOnlineDiscount(data) + data.shipping + data.tax - 0.05)
+        && data.total <= (data.subtotal - orderOnlineDiscount(data) + data.shipping + data.tax + 0.05)
         && data.paymentMethod in ['cod', 'upi_qr']
         && data.paymentStatus in ['cod_pending', 'pending_verification', 'paid', 'failed', 'refund_initiated', 'refunded']
         && data.orderStatus in ['Order Placed', 'Confirmed', 'Processing', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled', 'Refund Initiated', 'Refunded']
@@ -243,7 +265,7 @@ service cloud.firestore {
 
     function isValidAdminPaymentProfile(data, adminUid) {
       return data.keys().hasAll(['adminUid', 'adminEmail', 'enabled', 'methodLabel', 'accountName', 'upiId', 'qrCodeImage', 'instructions', 'updatedAt'])
-        && data.keys().hasOnly(['adminUid', 'adminEmail', 'enabled', 'methodLabel', 'accountName', 'upiId', 'qrCodeImage', 'instructions', 'updatedAt'])
+        && data.keys().hasOnly(['adminUid', 'adminEmail', 'enabled', 'methodLabel', 'accountName', 'upiId', 'qrCodeImage', 'paymentLink', 'onlineDiscountType', 'onlineDiscountValue', 'onlineDiscountMax', 'instructions', 'updatedAt'])
         && isValidId(data.adminUid) && data.adminUid == adminUid
         && isRealEmail(data.adminEmail)
         && data.enabled is bool
@@ -252,8 +274,13 @@ service cloud.firestore {
         && data.upiId is string && data.upiId.size() <= 120
         && (data.upiId == '' || data.upiId.matches('^[a-zA-Z0-9._\\-]{2,}@[a-zA-Z0-9]{2,}$'))
         && data.qrCodeImage is string && data.qrCodeImage.size() <= 250000
+        && (!('paymentLink' in data) || data.paymentLink == '' || (data.paymentLink is string && data.paymentLink.size() <= 400 && data.paymentLink.matches('^https://.*')))
+        && (!('onlineDiscountType' in data) || data.onlineDiscountType in ['none', 'percent', 'flat'])
+        && (!('onlineDiscountValue' in data) || (data.onlineDiscountValue is number && data.onlineDiscountValue >= 0 && data.onlineDiscountValue <= 100000))
+        && (!('onlineDiscountMax' in data) || (data.onlineDiscountMax is number && data.onlineDiscountMax >= 0 && data.onlineDiscountMax <= 100000))
+        && (!('onlineDiscountType' in data) || data.onlineDiscountType != 'percent' || !('onlineDiscountValue' in data) || data.onlineDiscountValue <= 90)
         && data.instructions is string && data.instructions.size() <= 1000
-        && (!data.enabled || data.upiId.size() > 0 || data.qrCodeImage.size() > 0)
+        && (!data.enabled || data.upiId.size() > 0 || data.qrCodeImage.size() > 0 || ('paymentLink' in data && data.paymentLink.size() > 0))
         && data.updatedAt is timestamp;
     }
 
@@ -543,6 +570,7 @@ service cloud.firestore {
         && (!('sellerUid' in existing()) || incoming().sellerUid == existing().sellerUid)
         && incoming().itemsSnapshot == existing().itemsSnapshot
         && incoming().subtotal == existing().subtotal
+        && (!('onlineDiscount' in existing()) ? (!('onlineDiscount' in incoming()) || incoming().onlineDiscount == 0) : ('onlineDiscount' in incoming() && incoming().onlineDiscount == existing().onlineDiscount))
         && incoming().shipping == existing().shipping
         && incoming().tax == existing().tax
         && incoming().total == existing().total
